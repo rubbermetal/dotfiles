@@ -4,7 +4,7 @@
 Usage:
   qwen-section [-m auto|7b|14b] (-s START [-e END] | -d NAME | -l A-B) [--ext EXT]
                [-r MODULE]... [-R FILE]... [-t TESTS] [--passes N] [--timeout SEC] [--loose]
-               [--keep] [-n]
+               [--insert before|after] [--keep] [-n]
                SPEC_FILE TARGET
   qwen-section --batch JOBS_FILE TARGET
 
@@ -32,6 +32,13 @@ Usage:
               could not see WHY a test failed repeated itself, so 2 did not help there.)
   --loose     skip the structure checks (one block, HTML tags) when the change is meant
               to break them, e.g. the section gains a second function or an unpaired tag
+  --insert before|after
+              add a NEW block next to the section instead of rewriting it. The section is
+              only the anchor: the model sees it for context, writes just the new block, and
+              the block goes in before/after it, indented like it, separated by a blank line
+              (two before/after a top-level Python def or class). Checked in place: the anchor
+              is still there once and unchanged, the block's tags pair up, its inline scripts
+              pass node --check, the file still compiles/parses, the tests pass.
   --batch     several sections of one target, one after another. JOBS_FILE holds, per job,
               a line "== OPTIONS" (the options above, without SPEC_FILE and TARGET) followed
               by that job's spec text. Each job finds its section in the file as the jobs
@@ -45,6 +52,8 @@ Examples:
   qwen-section -s '<!-- BEGIN nav -->' -e '<!-- END nav -->' spec.txt page.html
   qwen-section -l 120-180 spec.txt suite/app/routes.py
   qwen-section -n -d build spec.txt routes.py
+  qwen-section --insert before -s '<footer' -e '</footer>' spec.txt templates/index.html
+  qwen-section --insert after -d tail -t tests/test_mod.py spec.txt suite/mod.py
   qwen-section --batch jobs.txt templates/index.html
 
   jobs.txt:
@@ -85,6 +94,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import textwrap
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "share", "qwen-build"))
 from csscheck import css_problem  # noqa: E402
@@ -249,6 +259,64 @@ def enclosing_ext(text, first, last):
     return None
 
 
+def insert_sep(state):
+    """Blank lines between the new block and the anchor: two at the top level of a .py file, else one."""
+    return 2 if state["target"].endswith(".py") and state["indent"] == "" else 1
+
+
+def insert_block(text, state, block):
+    """text with block (re-indented like the anchor) put before or after lines first..last."""
+    first, last, indent = state["first"], state["last"], state["indent"]
+    block = textwrap.dedent(block)              # the model may keep a spec's leading indent; the anchor's replaces it
+    new_lines = [indent + line if line.strip() != "" else "" for line in block.strip("\n").split("\n")]
+    sep = [""] * insert_sep(state)
+    parts = text.split("\n")
+    if state["insert"] == "before":
+        parts[first - 1:first - 1] = new_lines + sep
+    else:
+        parts[last:last] = sep + new_lines
+    return "\n".join(parts)
+
+
+def insert_problem(state, original, new_text, block):
+    """Problem text when an inserted block broke the file or repeated the anchor, else None."""
+    first, last = state["first"], state["last"]
+    added = len(block.strip("\n").split("\n")) + insert_sep(state)
+    want = (first + added, last + added) if state["insert"] == "before" else (first, last)
+    sel = state["selector"]
+    anchor_first = original.split("\n")[first - 1].strip()
+    repeat = ("Reply with ONLY the new block. Do not repeat the existing lines that start with: "
+              f"{anchor_first} (they stay where they are; your block goes {state['insert']} them).")
+    try:
+        if sel["kind"] == "def":
+            got = find_def(new_text, sel["name"])
+        elif sel["kind"] == "start":
+            got = find_section(new_text, sel["start"], sel["end"])
+        else:
+            got = want
+    except SectionError:
+        return repeat
+    if got != want or extract(new_text, *got)[0] != extract(original, first, last)[0]:
+        return repeat
+    if state["template"]:
+        if state["jinja_ok"]:
+            err = jinja_error(new_text)
+            if err is not None:
+                return f"Jinja template syntax error in your block: {err[0]}"
+        if tag_balance(original) != tag_balance(new_text):
+            return "HTML tags in your block are not paired: every tag the block opens must be closed inside the block."
+        if shutil.which("node") is not None:
+            for script in inline_scripts(block):
+                err = node_check(script)
+                if err is not None:
+                    return "JavaScript syntax error in the <script> of your block (node --check):\n" + err
+        for style in inline_styles(block):
+            err = css_problem(style)
+            if err is not None:
+                return f"CSS error in the <style> of your block: {err[0]} (line {err[1]} of that block)"
+    return None
+
+
 def check(state):
     """Judge the part file and put it in place. Returns (verdict, message).
 
@@ -259,6 +327,8 @@ def check(state):
     original = read(state["original"])
     body, indent = extract(original, first, last)
     new_body = read(state["part"]) if os.path.exists(state["part"]) else ""
+    if state.get("insert"):
+        return check_insert(state, original, new_body)
     if state["selector"]["kind"] == "def" and new_body.strip():
         moved = hoist_imports(new_body)          # imports above the def go inside it; saves the model a round
         if moved != new_body:
@@ -301,6 +371,48 @@ def check(state):
         return "rejected", problem
 
     write(target, new_text)
+    return run_tests(state)
+
+
+def check_insert(state, original, block):
+    """check() for --insert: block is only the new lines."""
+    target = state["target"]
+    problem = None
+    new_text = None
+    if block.strip() == "":
+        problem = "The file is empty. Reply with the new block."
+    elif state["balanced"] and not balanced(block):
+        opens, closes = brace_counts(block)
+        problem = f"Unbalanced braces in your block: {opens} of {{ but {closes} of }}. Every {{ needs its }}."
+    if problem is None:
+        new_text = insert_block(original, state, block)
+        if state["py_ok"]:
+            exc = compiles(new_text, target)
+            if exc is not None:
+                problem = f"Python syntax error: {exc.msg}" + (f"\n    {exc.text.rstrip()}" if exc.text else "")
+        if problem is None and state["js_ok"]:
+            err = node_check(block)
+            if err is not None:
+                problem = "JavaScript syntax error (node --check):\n" + err
+        if problem is None and state["css_ok"]:
+            err = css_problem(block)
+            if err is not None:
+                problem = f"CSS error: {err[0]} at line {err[1]} of your block"
+        if problem is None and state["cssfile_ok"]:
+            err = css_problem(new_text)
+            if err is not None:
+                problem = f"CSS error: {err[0]} (line {err[1]} of the file)"
+        if problem is None and not state["loose"]:
+            problem = insert_problem(state, original, new_text, block)
+    if problem is not None:
+        write(target, original)
+        return "rejected", problem
+    write(target, new_text)
+    return run_tests(state)
+
+
+def run_tests(state):
+    """("ok", summary) or ("tests", output) for the -t / -T tests; ("ok", "") without tests."""
     if state["tests"] or state.get("test_cmd"):
         if state.get("test_cmd"):
             t = subprocess.run(state["test_cmd"], shell=True, capture_output=True, text=True, errors="replace", cwd=state["cwd"])
@@ -397,6 +509,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=1200)
     ap.add_argument("--passes", type=int, default=1)
     ap.add_argument("--loose", action="store_true")
+    ap.add_argument("--insert", choices=["before", "after"], default=None)
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("-n", "--dry-run", action="store_true")
     ap.add_argument("spec")
@@ -436,6 +549,8 @@ def main():
     print(f"qwen-section: {a.target} lines {first}-{last} ({count} lines)")
 
     if a.dry_run:
+        if a.insert:
+            print(f"qwen-section: insert {a.insert} these lines:")
         print(body, end="")
         return 0
 
@@ -454,7 +569,15 @@ def main():
             "program: other code around it exists and must keep working. Rewrite this section as asked below. "
             "Keep every function name, signature and line you are not asked to change. Do not add imports, "
             "wrappers or example code. Reply with the complete section.")
-    if ext == ".py":
+    if a.insert:
+        shown = body.rstrip("\n").split("\n")
+        shown = shown if len(shown) <= 15 else shown[:15] + ["..."]
+        note = (f"The file {part} is empty. Write in it ONE NEW BLOCK that will be inserted {a.insert.upper()} the "
+                "existing lines below (they belong to a much larger file; other code around them exists). "
+                "Do not repeat these existing lines and do not change them: reply with only the new block. "
+                "Do not add imports, wrappers or example code.\n\nExisting lines (context only):\n"
+                + "\n".join(shown))
+    elif ext == ".py":
         note += (" The first line of your reply must be the first line of the section as it is now. If you need a module that "
                  "is not imported yet, import it INSIDE the function body (first lines of the body), never above the def.")
     full_spec = os.path.join(work, "spec.txt")
@@ -464,17 +587,17 @@ def main():
         "target": os.path.abspath(a.target), "original": os.path.join(work, "original.txt"),
         "part": os.path.abspath(part), "first": first, "last": last,
         "tests": a.tests, "test_cmd": a.test_cmd, "cwd": os.getcwd(),
-        "balanced": balanced(body), "loose": a.loose,
+        "balanced": balanced(body), "loose": a.loose, "insert": a.insert, "indent": indent,
         "selector": ({"kind": "def", "name": a.defname} if a.defname is not None else
                      {"kind": "start", "start": a.start, "end": a.end} if a.start is not None else {"kind": "lines"}),
         "template": a.target.endswith(TEMPLATE_EXTS),
         "jinja_ok": a.target.endswith(TEMPLATE_EXTS) and jinja_error(text) is None,
         "scripts_ok": scripts_ok(text) if a.target.endswith(TEMPLATE_EXTS) else [],
         "styles_ok": [css_problem(x) is None for x in inline_styles(text)] if a.target.endswith(TEMPLATE_EXTS) else [],
-        "css_ok": ext == ".css" and css_problem(body) is None,
+        "css_ok": ext == ".css" and (a.insert is not None or css_problem(body) is None),
         "cssfile_ok": a.target.endswith(".css") and css_problem(text) is None,
         "py_ok": a.target.endswith(".py") and compiles(text, a.target) is None,
-        "js_ok": ext in (".js", ".mjs") and shutil.which("node") is not None and node_check(body) is None,
+        "js_ok": ext in (".js", ".mjs") and shutil.which("node") is not None and (a.insert is not None or node_check(body) is None),
     }
     state_file = os.path.join(work, "state.json")
     write(state_file, json.dumps(state))
@@ -494,7 +617,7 @@ def main():
             for n in range(max(1, a.passes)):
                 write(a.target, text)
                 if attempt is None:
-                    write(part, body)            # every model starts from the original
+                    write(part, "" if a.insert else body)   # every model starts from the original
                     spec_now = full_spec
                 else:                            # second pass: go on from its own attempt
                     write(part, attempt)
@@ -521,8 +644,11 @@ def main():
                 if verdict == "same":
                     print("  no change")
                 elif verdict == "ok":
-                    new_count = len(read(part).rstrip("\n").split("\n"))
-                    print(f"  replaced {count} lines with {new_count}")
+                    new_count = len(read(part).strip("\n").split("\n")) if a.insert else len(read(part).rstrip("\n").split("\n"))
+                    if a.insert:
+                        print(f"  inserted {new_count} lines {a.insert} line {first if a.insert == 'before' else last}")
+                    else:
+                        print(f"  replaced {count} lines with {new_count}")
                     if a.tests or a.test_cmd:
                         print(f"  tests ({tests_label}): {message}")
                 else:
