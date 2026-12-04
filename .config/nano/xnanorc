@@ -31,3 +31,7 @@ set magic
 
 ## Syntax
 include "~/.local/share/nano/x/*.nanorc"
+
+## Alt+C: copy the marked text (or the whole file when nothing is marked) to the X clipboard.
+## Execute pipes the text through xclip; -f passes it back unchanged, so the text stays as it was.
+bind M-C "{execute}|xclip -selection clipboard -f{enter}" main
