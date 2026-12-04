@@ -19,6 +19,13 @@ else
 fi
 export CURRENT_SHELL
 
+# --- Terminal line mode ---
+# Some terminals (web/serial consoles, or after a program crashed) start with Enter sending a bare ^M,
+# so prompts never see the end of the line. Put the terminal back in normal line mode; real terminals only.
+if [ -t 0 ]; then
+    stty sane 2>/dev/null
+fi
+
 # Per-machine paths (ccache, a local toolchain). This file is not in the repo.
 if [ -f "${HOME}/.config/dotfiles-machine.sh" ]; then
     . "${HOME}/.config/dotfiles-machine.sh"
