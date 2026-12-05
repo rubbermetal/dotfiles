@@ -5,8 +5,9 @@
 #   usb-automount remove sdd1    unmount what "add sdd1" mounted, remove its folder
 #
 # Only ever touches the mount it made for that one partition (recorded in /run/usb-automount/).
-# NTFS, FAT, ext4 and btrfs, read-write and owned by bench; NTFS that will not mount read-write
-# (Windows hibernated, or a dirty volume) is mounted read-only instead.
+# NTFS, FAT, ext4 and btrfs, read-write and owned by bench. NTFS is checked first with ntfs-3g.probe:
+# a volume Windows left hibernated (or otherwise unsafe to write) is mounted read-only. The kernel
+# ntfs3 driver does NOT refuse a hibernated volume itself, so this check is what protects it.
 
 OWNER_UID=1000
 OWNER_GID=1000
@@ -63,8 +64,26 @@ while [ -e "$mnt" ] && { mountpoint -q "$mnt" || [ -n "$(ls -A "$mnt" 2>/dev/nul
     n=$((n + 1))
 done
 
+readonly_reason=""
+if [ "$type" = ntfs3 ] && command -v ntfs-3g.probe >/dev/null 2>&1; then
+    ntfs-3g.probe --readwrite "/dev/$dev" >/dev/null 2>&1
+    case $? in
+        0)  ;;
+        14) readonly_reason="Windows is hibernated on it" ;;
+        *)  readonly_reason="ntfs-3g.probe says it is not safe to write" ;;
+    esac
+fi
+
 mkdir -p "$mnt"
-if mount -t "$type" -o "$opts" "/dev/$dev" "$mnt"; then
+if [ -n "$readonly_reason" ]; then
+    if mount -t "$type" -o "ro,$opts" "/dev/$dev" "$mnt"; then
+        mode="READ-ONLY ($readonly_reason)"
+    else
+        rmdir "$mnt" 2>/dev/null
+        log "could not mount /dev/$dev ($fstype) read-only"
+        exit 1
+    fi
+elif mount -t "$type" -o "$opts" "/dev/$dev" "$mnt"; then
     mode="read-write"
 elif mount -t "$type" -o "ro,$opts" "/dev/$dev" "$mnt"; then
     mode="READ-ONLY (would not mount read-write; for NTFS usually Windows hibernation or a dirty volume)"
