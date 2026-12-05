@@ -11,8 +11,8 @@
         {
           "type": "session",
           "style": "diamond",
-          "foreground": "#041208",
-          "background": "#14F05A",
+          "foreground": "#0A0A08",
+          "background": "#FFA500",
           "leading_diamond": "\uE0B6",
           "template": " {{ .UserName }}@{{ .HostName }} "
         },
@@ -20,8 +20,8 @@
           "type": "path",
           "style": "powerline",
           "powerline_symbol": "\uE0B0",
-          "foreground": "#B8FFD0",
-          "background": "#0E2A18",
+          "foreground": "#FFFFFF",
+          "background": "#2A2210",
           "template": " {{ .Path }} ",
           "options": {
             "style": "agnoster_short",
@@ -33,10 +33,10 @@
           "type": "git",
           "style": "powerline",
           "powerline_symbol": "\uE0B0",
-          "foreground": "#041208",
-          "background": "#2EE6A6",
+          "foreground": "#0A0A08",
+          "background": "#FFE14D",
           "background_templates": [
-            "{{ if or (.Working.Changed) (.Staging.Changed) }}#E6FF4D{{ end }}"
+            "{{ if or (.Working.Changed) (.Staging.Changed) }}#FF8C1A{{ end }}"
           ],
           "template": " {{ .HEAD }}{{ if .Working.Changed }}*{{ end }} ",
           "options": {
@@ -47,8 +47,8 @@
         {
           "type": "time",
           "style": "diamond",
-          "foreground": "#7CFF9B",
-          "background": "#101C14",
+          "foreground": "#B3B3B3",
+          "background": "#14140F",
           "trailing_diamond": "\uE0B4",
           "template": " {{ .CurrentDate | date .Format }} ",
           "options": {
@@ -58,8 +58,8 @@
         {
           "type": "status",
           "style": "diamond",
-          "foreground": "#041208",
-          "background": "#FF4D6A",
+          "foreground": "#0A0A08",
+          "background": "#FF4033",
           "leading_diamond": " \uE0B6",
           "trailing_diamond": "\uE0B4",
           "template": " {{ .Code }} "
@@ -74,9 +74,9 @@
         {
           "type": "text",
           "style": "plain",
-          "foreground": "#14F05A",
+          "foreground": "#FFA500",
           "foreground_templates": [
-            "{{ if gt .Code 0 }}#FF4D6A{{ end }}"
+            "{{ if gt .Code 0 }}#FF4033{{ end }}"
           ],
           "template": "\u276F"
         }
