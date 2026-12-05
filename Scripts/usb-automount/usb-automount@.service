@@ -1,0 +1,11 @@
+[Unit]
+Description=Mount USB partition /dev/%I under /media
+# Stop (and so unmount) when the partition goes away; started by 99-usb-automount.rules.
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/usb-automount add %I
+ExecStop=/usr/local/sbin/usb-automount remove %I

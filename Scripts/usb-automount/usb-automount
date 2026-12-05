@@ -1,0 +1,77 @@
+#!/bin/sh
+# usb-automount: mount or unmount one USB partition under /media. Run by usb-automount@.service.
+#
+#   usb-automount add sdd1       mount /dev/sdd1 at /media/<label or model>
+#   usb-automount remove sdd1    unmount what "add sdd1" mounted, remove its folder
+#
+# Only ever touches the mount it made for that one partition (recorded in /run/usb-automount/).
+# NTFS, FAT, ext4 and btrfs, read-write and owned by bench; NTFS that will not mount read-write
+# (Windows hibernated, or a dirty volume) is mounted read-only instead.
+
+OWNER_UID=1000
+OWNER_GID=1000
+STATE=/run/usb-automount
+
+log() { echo "usb-automount: $*"; }
+
+action=$1
+dev=$2
+[ -n "$action" ] && [ -n "$dev" ] || { log "usage: usb-automount add|remove <partition, e.g. sdd1>"; exit 2; }
+case $dev in */*|.*) log "bad device name: $dev"; exit 2 ;; esac
+mkdir -p "$STATE"
+
+if [ "$action" = remove ]; then
+    [ -f "$STATE/$dev" ] || exit 0
+    mnt=$(cat "$STATE/$dev")
+    if mountpoint -q "$mnt"; then
+        umount "$mnt" 2>/dev/null || umount -l "$mnt"
+    fi
+    rmdir "$mnt" 2>/dev/null
+    rm -f "$STATE/$dev"
+    log "unmounted /dev/$dev from $mnt"
+    exit 0
+fi
+
+[ "$action" = add ] || { log "unknown action: $action"; exit 2; }
+
+if findmnt -rn -S "/dev/$dev" >/dev/null 2>&1; then
+    log "/dev/$dev is already mounted at $(findmnt -rn -o TARGET -S "/dev/$dev" | head -1); leaving it"
+    exit 0
+fi
+
+fstype=$(blkid -s TYPE -o value "/dev/$dev")
+label=$(blkid -s LABEL -o value "/dev/$dev")
+model=$(udevadm info -q property -n "/dev/$dev" | sed -n 's/^ID_MODEL=//p')
+
+own="uid=$OWNER_UID,gid=$OWNER_GID,dmask=022,fmask=133,noatime"
+case $fstype in
+    ntfs)  type=ntfs3; opts="$own,windows_names" ;;
+    vfat)  type=vfat;  opts="$own,utf8,shortname=mixed" ;;
+    ext4)  type=ext4;  opts="noatime" ;;
+    btrfs) type=btrfs; opts="noatime" ;;
+    "")    log "/dev/$dev has no filesystem; skipping"; exit 0 ;;
+    *)     log "/dev/$dev is $fstype, which this kernel cannot mount; skipping"; exit 0 ;;
+esac
+
+# Folder name: the label, else the model, else the device; only safe characters; -2, -3 ... if taken.
+name=$(printf '%s' "${label:-${model:-$dev}}" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^[._]*//; s/_*$//')
+[ -n "$name" ] || name=$dev
+mnt="/media/$name"
+n=2
+while [ -e "$mnt" ] && { mountpoint -q "$mnt" || [ -n "$(ls -A "$mnt" 2>/dev/null)" ]; }; do
+    mnt="/media/$name-$n"
+    n=$((n + 1))
+done
+
+mkdir -p "$mnt"
+if mount -t "$type" -o "$opts" "/dev/$dev" "$mnt"; then
+    mode="read-write"
+elif mount -t "$type" -o "ro,$opts" "/dev/$dev" "$mnt"; then
+    mode="READ-ONLY (would not mount read-write; for NTFS usually Windows hibernation or a dirty volume)"
+else
+    rmdir "$mnt" 2>/dev/null
+    log "could not mount /dev/$dev ($fstype)"
+    exit 1
+fi
+echo "$mnt" > "$STATE/$dev"
+log "mounted /dev/$dev ($fstype) at $mnt, $mode"

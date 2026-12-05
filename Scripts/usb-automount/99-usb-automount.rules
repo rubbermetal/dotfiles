@@ -1,0 +1,4 @@
+# Mount filesystems on USB drives (including drives in a USB dock) under /media via usb-automount@.service.
+# Matches the USB storage driver rather than ID_BUS: docks report the drive's own bus (ata).
+# At boot, udev replays "add" for drives already plugged in, so they are mounted too.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_USB_DRIVER}=="usb-storage|uas", ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_WANTS}+="usb-automount@%k.service"
