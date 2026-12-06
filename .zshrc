@@ -9,7 +9,9 @@
 #   $HOME/.config/bash.d/shell_common.sh
 #
 # This file handles zsh-specific settings: history, zle, setopt,
-# completions, and prompt.
+# completions, and prompt, plus the things only zsh can do (marked
+# "zsh extra": shared history, Up-arrow search, Tab menu, suggestions,
+# syntax colors).
 ###############################################################################
 
 # Per-machine paths. Not tracked. Applies before the interactive return.
@@ -49,6 +51,7 @@ HISTFILE="${DATA_DIR:-$HOME/.config/bash.d/data}/history_zsh"
 HISTSIZE=5000000
 SAVEHIST=2000000
 setopt INC_APPEND_HISTORY       # bash: PROMPT_COMMAND='history -a'
+setopt SHARE_HISTORY            # zsh extra: open terminals see each other's history
 setopt HIST_IGNORE_SPACE        # bash: ignoreboth
 setopt HIST_IGNORE_ALL_DUPS     # bash: erasedups
 HISTORY_IGNORE='(ls|l|ll|la|cd|exit|clear|history)'   # bash: HISTIGNORE
@@ -87,6 +90,10 @@ bindkey '^[[H'  beginning-of-line
 bindkey '^[[F'  end-of-line
 bindkey '^[[3~' delete-char
 
+# zsh extra: Up/Down search history for what is already typed.
+bindkey '^[[A' up-line-or-search
+bindkey '^[[B' down-line-or-search
+
 ###############################################################################
 # 6. Completions
 ###############################################################################
@@ -107,6 +114,12 @@ fi
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'   # completion-ignore-case
 zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"     # colored-stats
 unsetopt LIST_AMBIGUOUS                                     # show-all-if-ambiguous
+
+# zsh extras: arrow-key menu on Tab, group headings, complete mid-word.
+zmodload zsh/complist
+zstyle ':completion:*' menu select
+zstyle ':completion:*:descriptions' format '%B%d%b'
+setopt COMPLETE_IN_WORD
 
 # FZF completions and key bindings
 if [[ -f /usr/share/fzf/completion.zsh ]]; then
@@ -183,7 +196,36 @@ fi
 [ -f "$HOME/.config/nano/enable-x.sh" ] && . "$HOME/.config/nano/enable-x.sh"
 
 ###############################################################################
-# 14. Local overrides (per-machine, not tracked in git)
+# 14. Zsh extras: grey suggestions from history (Right arrow accepts) and
+#     command-line syntax colors. Loaded last so they wrap every widget.
+###############################################################################
+
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=black,bold'
+for _zplug in zsh-autosuggestions zsh-syntax-highlighting; do
+    for _zdir in "$HOME/.local/share/zsh" /usr/share/zsh/plugins /usr/share; do
+        if [[ -f "$_zdir/$_zplug/$_zplug.zsh" ]]; then
+            source "$_zdir/$_zplug/$_zplug.zsh"
+            break
+        fi
+    done
+done
+unset _zplug _zdir
+
+if (( ${+ZSH_HIGHLIGHT_STYLES} )); then
+    ZSH_HIGHLIGHT_HIGHLIGHTERS=(main)
+    ZSH_HIGHLIGHT_STYLES[command]='fg=green,bold'
+    ZSH_HIGHLIGHT_STYLES[alias]='fg=green,bold'
+    ZSH_HIGHLIGHT_STYLES[builtin]='fg=cyan,bold'
+    ZSH_HIGHLIGHT_STYLES[function]='fg=cyan,bold'
+    ZSH_HIGHLIGHT_STYLES[path]='fg=cyan'
+    ZSH_HIGHLIGHT_STYLES[single-quoted-argument]='fg=yellow'
+    ZSH_HIGHLIGHT_STYLES[double-quoted-argument]='fg=yellow'
+    ZSH_HIGHLIGHT_STYLES[globbing]='fg=magenta,bold'
+    ZSH_HIGHLIGHT_STYLES[comment]='fg=black,bold'
+fi
+
+###############################################################################
+# 15. Local overrides (per-machine, not tracked in git)
 ###############################################################################
 
 [[ -f "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"
