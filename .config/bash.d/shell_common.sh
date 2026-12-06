@@ -143,6 +143,12 @@ if [ "$TERM" != dumb ] && command -v dircolors >/dev/null 2>&1; then
 fi
 export GREP_COLORS='mt=1;32'
 
+# --- fzf ---
+# Ctrl+R matches the exact text typed: "ssh" finds ssh, not s..s..h spread
+# over a line. Several words must all appear. Start a word with ' to make
+# just that word loose again.
+export FZF_CTRL_R_OPTS='--exact'
+
 # --- systemctl helpers (work in any shell) ---
 if command -v systemctl >/dev/null 2>&1; then
     start()   { sudo systemctl start   "$1.service"; }
