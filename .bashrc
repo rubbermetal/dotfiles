@@ -82,8 +82,8 @@ shopt -s no_empty_cmd_completion
 # 5. Readline key bindings (bash-specific)
 ###############################################################################
 
-bind '"\C-h": "\C-a history | fzf -e \C-j"'
-bind '"\C-xk": "\C-a history | fzf -k \C-j"'
+# History search is fzf's Ctrl+R (section 9). The old Ctrl+H / Ctrl+X k
+# macros are gone: fzf's Ctrl+T and Alt+C need Ctrl+H as backspace.
 bind 'set completion-ignore-case on'
 bind 'set show-all-if-ambiguous on'
 bind 'set show-all-if-unmodified on'
@@ -149,7 +149,11 @@ fi
 # 9. FZF (bash init)
 ###############################################################################
 
-[[ -f "$HOME/.fzf.bash" ]] && source "$HOME/.fzf.bash"
+if [[ -f "$HOME/.fzf.bash" ]]; then
+    source "$HOME/.fzf.bash"
+elif command -v fzf &>/dev/null; then
+    eval "$(fzf --bash)"
+fi
 
 ###############################################################################
 # 10. Zoxide (bash init)

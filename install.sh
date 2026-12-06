@@ -123,6 +123,7 @@ if $UNINSTALL; then
     echo ""
 
     unlink_file "$HOME/.bashrc"
+    unlink_file "$HOME/.zshrc"
     unlink_file "$HOME/.tmux.conf"
     unlink_file "$HOME/.fzf.bash"
     unlink_file "$HOME/Scripts"
@@ -145,8 +146,8 @@ if $UNINSTALL; then
     # Remove Conky autostart if present
     unlink_file "$HOME/.config/autostart/conkyx.desktop"
 
-    # Remove zsh integration line if present
-    if [[ -f "$HOME/.zshrc" ]]; then
+    # Remove the zsh integration line older installs appended
+    if [[ -f "$HOME/.zshrc" && ! -L "$HOME/.zshrc" ]]; then
         if grep -q "shell_common.sh" "$HOME/.zshrc"; then
             sed -i '/shell_common\.sh/d' "$HOME/.zshrc"
             echo "  removed: shell_common.sh line from ~/.zshrc"
@@ -285,26 +286,10 @@ else
     echo "  exists:  ~/.ssh/config"
 fi
 
-# --- Zsh integration ---
-if [[ "$CURRENT_SHELL" == "zsh" || -f "$HOME/.zshrc" ]]; then
-    echo ""
-    echo "  Zsh detected."
-    INJECT_LINE='[[ -f ~/.config/bash.d/shell_common.sh ]] && emulate sh -c '\''source ~/.config/bash.d/shell_common.sh'\'''
-
-    if [[ -f "$HOME/.zshrc" ]]; then
-        if grep -q "shell_common.sh" "$HOME/.zshrc"; then
-            echo "  ~/.zshrc already sources shell_common.sh"
-        else
-            echo "" >> "$HOME/.zshrc"
-            echo "# --- Dotfiles: shared aliases, functions, env ---" >> "$HOME/.zshrc"
-            echo "$INJECT_LINE" >> "$HOME/.zshrc"
-            echo "  appended: shell_common.sh source line to ~/.zshrc"
-        fi
-    else
-        # No .zshrc exists — deploy our standalone one
-        link_file "$DOTFILES_DIR/.zshrc" "$HOME/.zshrc"
-    fi
-fi
+# --- Zsh: the same setup as bash ---
+# .zshrc mirrors .bashrc, so it is linked the same way. An existing
+# ~/.zshrc is backed up like any other file.
+link_file "$DOTFILES_DIR/.zshrc" "$HOME/.zshrc"
 
 # --- Bash local overrides ---
 if [[ ! -f "$HOME/.bashrc.local" ]]; then

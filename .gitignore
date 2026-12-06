@@ -71,6 +71,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
+# Shell history and cd history. Personal; never commit.
+.config/bash.d/data/history*
+.config/bash.d/data/cd-history*
+
 # Per-machine files. They live in $HOME and must not be committed.
 dotfiles-machine.sh
 .bashrc.local

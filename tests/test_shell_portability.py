@@ -163,4 +163,5 @@ def test_full_zsh_startup_loads_the_functions_and_the_animated_commands(home):
     for c in names:
         assert f"{c}: function" in out, (c, out, r.stderr)
     assert "212.0000" in out
-    assert out.count("hi") == 2                    # zsh's own repeat still works
+    assert out.splitlines().count("hi") == 2       # zsh's own repeat still works (startup prints a fun fact)
+    assert "renamed" not in out                    # compinit uses the plain mv

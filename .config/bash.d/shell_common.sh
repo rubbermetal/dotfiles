@@ -134,6 +134,15 @@ export LESS_TERMCAP_so=$'\E[7m'
 export LESS_TERMCAP_ue=$'\E[24m'
 export LESS_TERMCAP_us=$'\E[4m'
 
+# --- ls and grep colors (both shells) ---
+# Cyan directories, phosphor executables, magenta links on the black screen.
+if [ "$TERM" != dumb ] && command -v dircolors >/dev/null 2>&1; then
+    eval "$(dircolors -b)"
+    LS_COLORS="${LS_COLORS}:di=1;36:ex=1;32:ln=1;35:or=1;31:tw=1;36:ow=1;36"
+    export LS_COLORS
+fi
+export GREP_COLORS='mt=1;32'
+
 # --- systemctl helpers (work in any shell) ---
 if command -v systemctl >/dev/null 2>&1; then
     start()   { sudo systemctl start   "$1.service"; }
