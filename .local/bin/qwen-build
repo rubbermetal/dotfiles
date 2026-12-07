@@ -66,8 +66,8 @@ def bonsai_setup():
     try:
         urllib.request.urlopen(BONSAI_URL + "/health", timeout=5).read()
     except Exception as exc:
-        return (f"the Bonsai server is not answering at {BONSAI_URL} ({exc}). Start it in another terminal with\n"
-                "  ~/models/bonsai/run-server.sh\n"
+        return (f"the local AI server is not answering at {BONSAI_URL} ({exc}). Start it in another terminal with\n"
+                "  ~/models/qwen4/run-server.sh\n"
                 "after `ollama stop <model>` for any model Ollama still holds on the GPUs (see `ollama ps`).")
     os.environ["OPENAI_API_BASE"] = BONSAI_URL + "/v1"
     os.environ["OPENAI_API_KEY"] = key
@@ -116,7 +116,7 @@ def porcelain(root):
 def main():
     ap = argparse.ArgumentParser(add_help=True, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-m", "--model", default="14b", choices=["7b", "14b", "bonsai"],
-                    help="7b/14b = Qwen 2.5 Coder via Ollama; bonsai = Ternary Bonsai 2 27B via llama-server on 127.0.0.1:8081")
+                    help="7b/14b = Qwen 2.5 Coder via Ollama; bonsai = the llama-server on 127.0.0.1:8081 (Qwen 4 35B, or Bonsai when that is running)")
     ap.add_argument("-r", "--ref", action="append", default=[], help="module whose API (signatures only) is shown in the prompt")
     ap.add_argument("-R", "--read-full", action="append", default=[], help="file shown to aider in full (read-only); costs many tokens")
     ap.add_argument("-t", "--tests", default=None)

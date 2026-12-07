@@ -14,7 +14,7 @@
     temperature: 0.1
     num_ctx: 16384
     num_predict: 4608
-# Ternary Bonsai 2 27B via llama-server (OpenAI-compatible, ~/models/bonsai/run-server.sh). The context
+# The llama-server on :8081 (Qwen 4 35B, ~/models/qwen4/run-server.sh; was Bonsai 27B). The context
 # size is fixed by the server (-c), so there is no num_ctx here. max_tokens must be big enough for the
 # WHOLE file the model rewrites: 4608 cut off a 650 line main.js (the reply stops, aider drops it and
 # prints "hit a token limit"). Run the server with -c 32768 when the prompt plus this reply exceed 16k.
