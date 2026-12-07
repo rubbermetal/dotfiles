@@ -634,7 +634,7 @@ def main():
                     cmd += ["-R", r]
                 cmd += [spec_now, part]
                 sys.stdout.flush()
-                rc = subprocess.run(cmd).returncode
+                rc = subprocess.run(cmd, env=dict(os.environ, QWEN_BUILD_LABEL=os.path.relpath(a.target))).returncode
                 if rc == 3:                      # aider itself failed or timed out
                     write(a.target, text)
                     verdict, message = "rejected", f"qwen-build failed (exit {rc})"

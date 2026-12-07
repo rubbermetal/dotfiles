@@ -31,6 +31,8 @@ What it adds on top of a bare aider call:
   * aider cannot pull other repo files into the chat (it does that for any file name it sees
     in the prompt or the reply); only TARGET and the -R files are visible to it
   * a summary at the end: time, lint status, test status, stray files
+  * with -m bonsai, the conversation (spec, Qwen's thinking and replies, test output) shows live in
+    bonsai-chat as "Build: PROJECT, DATE"; QWEN_BUILD_LOG=0 turns that off (see buildlog.py)
 
 Exit codes: 0 clean, 1 lint problems remain, 2 target missing or empty, 3 aider failed/timed out,
             4 tests still failing.
@@ -45,6 +47,7 @@ import tempfile
 import time
 
 SHARE = os.path.expanduser("~/.local/share/qwen-build")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "share", "qwen-build"))
 
 
 BONSAI_MODEL = "openai/bonsai"
@@ -72,6 +75,35 @@ def bonsai_setup():
     os.environ["OPENAI_API_BASE"] = BONSAI_URL + "/v1"
     os.environ["OPENAI_API_KEY"] = key
     return None
+
+
+class Tee:
+    """stdout that also keeps what was printed, for the Result in the chat."""
+
+    def __init__(self, out):
+        self.out, self.text = out, ""
+
+    def write(self, s):
+        self.text += s
+        return self.out.write(s)
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
+def start_chat_log(root, target, message, show):
+    """Records the run as a chat in bonsai-chat. Returns (recorder, proxy), or (None, None) when that is off or fails."""
+    try:
+        import buildlog
+        if not buildlog.enabled():
+            return None, None
+        log = buildlog.Recorder(os.path.basename(root), os.environ.get("QWEN_BUILD_LABEL") or target, show=show)
+        proxy = buildlog.Proxy(BONSAI_URL, log, message)
+    except Exception as exc:
+        print(f"qwen-build: no chat record ({exc})")
+        return None, None
+    os.environ["OPENAI_API_BASE"] = proxy.url + "/v1"
+    return log, proxy
 
 
 def git_root():
@@ -204,6 +236,21 @@ def main():
         if problem:
             print("qwen-build: " + problem)
             return 3
+        log, proxy = start_chat_log(root, target, message, "\n\n".join(parts[1:-1]))   # without the fixed rules
+        if log:
+            tee = sys.stdout = Tee(sys.stdout)
+            try:
+                return run_aider(a, cmd, root, work, target, tests, rel)
+            finally:
+                sys.stdout = tee.out
+                proxy.close()
+                shown = [line for line in tee.text.splitlines() if not line.startswith("  log: ")]
+                log.result("\n".join(shown).replace(target, log.label))
+    return run_aider(a, cmd, root, work, target, tests, rel)
+
+
+def run_aider(a, cmd, root, work, target, tests, rel):
+    """Runs aider and prints the summary. Returns the exit code."""
     before = porcelain(root)
     t0 = time.time()
     log = os.path.join(work, "aider.log")
