@@ -1,0 +1,60 @@
+" vimrc: theme, key hints, pop-up terminal and fzf finder for plain Vim.
+"
+" Usage:
+"   Space      show the key hints, then press a key (Backspace = back, Esc = close)
+"   Space f f  find a file          Space f w  find a word in all files
+"   Space f b  switch buffer        Space f r  recent files
+"   F12        show or hide the pop-up terminal (the shell keeps running)
+"
+" To add a shortcut, add a line to g:hint_keys below: 'key': ['Label', 'Ex command'].
+" The parts are in colors/tuxglass.vim and autoload/{hints,popterm,picker}.vim.
+
+" A vimrc turns off Vim's own defaults (syntax colours, mouse, ...); load them.
+source $VIMRUNTIME/defaults.vim
+
+" Let a changed file stay open in the background when another one is opened.
+set hidden
+
+" Theme. The plain Linux console has no full colour, so it uses the 256-colour values.
+if $TERM !=# 'linux' && has('termguicolors')
+  let &t_8f = "\<Esc>[38;2;%lu;%lu;%lum"
+  let &t_8b = "\<Esc>[48;2;%lu;%lu;%lum"
+  set termguicolors
+endif
+colorscheme tuxglass
+
+" gcc comments a line, gc comments the selected lines (ships with Vim).
+packadd! comment
+
+let g:hint_keys = {
+  \ 'f': ['Find', {
+  \   'f': ['Files',            'call picker#Files()'],
+  \   'w': ['Word in files',    'call picker#Words()'],
+  \   'b': ['Open buffers',     'call picker#Buffers()'],
+  \   'r': ['Recent files',     'call picker#Recent()'],
+  \ }],
+  \ 'b': ['Buffer', {
+  \   'n': ['Next',             'bnext'],
+  \   'p': ['Previous',         'bprevious'],
+  \   'd': ['Close',            'bdelete'],
+  \ }],
+  \ 'w': ['Window', {
+  \   'v': ['Split right',      'rightbelow vsplit'],
+  \   's': ['Split below',      'rightbelow split'],
+  \   'c': ['Close',            'close'],
+  \   'o': ['Keep only this',   'only'],
+  \   'h': ['Go left',          'wincmd h'],
+  \   'j': ['Go down',          'wincmd j'],
+  \   'k': ['Go up',            'wincmd k'],
+  \   'l': ['Go right',         'wincmd l'],
+  \ }],
+  \ 't': ['Terminal (F12)',     'call popterm#Toggle()'],
+  \ 'n': ['Line numbers',       'set number!'],
+  \ '/': ['Comment line',       'normal gcc'],
+  \ 's': ['Save',               'update'],
+  \ 'q': ['Quit',               'quit'],
+  \ }
+
+nnoremap <silent> <Space> <Cmd>call hints#Show('Keys', g:hint_keys)<CR>
+nnoremap <silent> <F12> <Cmd>call popterm#Toggle()<CR>
+tnoremap <silent> <F12> <Cmd>call popterm#Toggle()<CR>

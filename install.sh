@@ -142,6 +142,9 @@ if $UNINSTALL; then
         unlink_file "$HOME/.local/share/qwen-build/$f"
     done
     unlink_file "$HOME/.local/bin/anim"
+    for f in vimrc colors/tuxglass.vim autoload/hints.vim autoload/popterm.vim autoload/picker.vim; do
+        unlink_file "$HOME/.vim/$f"
+    done
 
     # Remove Conky autostart if present
     unlink_file "$HOME/.config/autostart/conkyx.desktop"
@@ -275,6 +278,11 @@ done
 # anim: animated result lines for mv, cp, rm, chmod, rsync, curl (the aliases/*.sh functions call it).
 # Link only the launcher: it finds its modules in .local/share/anim next to the real file.
 link_file "$DOTFILES_DIR/.local/bin/anim" "$HOME/.local/bin/anim"
+# Vim: theme, key hints, pop-up terminal, fzf finder. Linked one by one, so ~/.vim stays a real
+# folder and Vim's own history files do not land in this repo.
+for f in vimrc colors/tuxglass.vim autoload/hints.vim autoload/popterm.vim autoload/picker.vim; do
+    link_file "$DOTFILES_DIR/.vim/$f" "$HOME/.vim/$f"
+done
 
 # --- SSH config ---
 if [[ ! -f "$HOME/.ssh/config" ]]; then
