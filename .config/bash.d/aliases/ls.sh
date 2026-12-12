@@ -30,7 +30,7 @@ set_ls_aliases() {
         *)      icon_flag="--icons=always" ;;
     esac
 
-    alias ls="eza $icon_flag --color=always --across --group-directories-first -lhF"
+    alias ls="eza $icon_flag -lhF --color=always --across --group-directories-first"
     alias ll="eza $icon_flag -alF --color=always --group-directories-first"
     alias la="eza $icon_flag -A --color=always --group-directories-first"
     alias l="eza $icon_flag --grid --color=always --group-directories-first"
