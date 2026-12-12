@@ -106,6 +106,10 @@ done
 unset _p
 export PATH
 
+# --- Where cd looks when a name is not in the current folder ---
+# The empty first entry is the current folder. Not exported: it would change cd inside scripts.
+CDPATH=":$HOME/src:$HOME/src/github.com/rubbermetal"
+
 # --- Flatpak ---
 case ":$XDG_DATA_DIRS:" in
     *":/var/lib/flatpak/exports/share:"*) ;;
