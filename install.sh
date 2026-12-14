@@ -135,6 +135,7 @@ if $UNINSTALL; then
     unlink_file "$HOME/.local/bin/nano-x"
     unlink_file "$HOME/.local/share/nano/x"
     unlink_file "$HOME/.local/share/console-palette.sh"
+    unlink_file "$HOME/.local/share/chkdsk/chkdsk"
     unlink_file "$HOME/.local/bin/qwen-build"
     unlink_file "$HOME/.local/bin/qwen-lint"
     unlink_file "$HOME/.local/bin/qwen-section"
@@ -266,6 +267,8 @@ link_file "$DOTFILES_DIR/Scripts" "$HOME/Scripts"
 link_file "$DOTFILES_DIR/.local/bin/nano-x" "$HOME/.local/bin/nano-x"
 link_file "$DOTFILES_DIR/.local/share/nano/x" "$HOME/.local/share/nano/x"
 link_file "$DOTFILES_DIR/.local/share/console-palette.sh" "$HOME/.local/share/console-palette.sh"
+# The program behind the chkdsk function
+link_file "$DOTFILES_DIR/.local/share/chkdsk/chkdsk" "$HOME/.local/share/chkdsk/chkdsk"
 # Local-model coding helpers (qwen-build wraps aider + Ollama; qwen-lint checks its output;
 # qwen-section has the model rewrite one section of a big file)
 link_file "$DOTFILES_DIR/.local/bin/qwen-build" "$HOME/.local/bin/qwen-build"

@@ -1,0 +1,384 @@
+#!/usr/bin/env bash
+#
+# chkdsk — check the health of every attached disk (started by the chkdsk function)
+#
+# Exit codes:
+#   0  all disks healthy
+#   1  at least one disk has a warning
+#   2  at least one disk is unhealthy / failed
+#   3  usage error or missing required tools
+#
+set -uo pipefail
+
+VERSION="1.3.0"
+PROG="${0##*/}"
+
+# ---------- options ----------
+JSON=0
+VERBOSE=0
+SKIP_SMART=0
+declare -a ONLY_DEVICES=()
+
+usage() {
+  cat <<EOF
+$PROG $VERSION — check the health of attached disks
+
+Usage: $PROG [options] [DEVICE ...]
+
+Options:
+  -d, --device DEV   Check only this device (repeatable)
+  -s, --no-smart     Skip SMART checks (no root needed)
+  -j, --json         Emit machine-readable JSON
+  -v, --verbose      Show all SMART attributes and extra detail
+  -h, --help         Show this help
+
+Exit codes: 0 healthy, 1 warning, 2 unhealthy, 3 usage error
+EOF
+}
+
+# ---------- severity ----------
+OK=0; WARN=1; CRIT=2
+OVERALL=$OK     # severity of the disk currently being checked
+FINAL=$OK       # worst severity across all disks (never reset)
+
+bump() { [ "$1" -gt "$OVERALL" ] && OVERALL="$1"; return 0; }
+bump_final() { [ "$1" -gt "$FINAL" ] && FINAL="$1"; return 0; }
+
+# ---------- colors (disabled for JSON / non-tty) ----------
+setup_colors() {
+  if [ -t 1 ] && [ "$JSON" -eq 0 ]; then
+    C_RED=$'\033[31m'; C_YEL=$'\033[33m'; C_GRN=$'\033[32m'
+    C_DIM=$'\033[2m';  C_OFF=$'\033[0m'
+  else
+    C_RED=""; C_YEL=""; C_GRN=""; C_DIM=""; C_OFF=""
+  fi
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# ---------- arg parsing ----------
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -d|--device)   [ $# -ge 2 ] || { echo "$PROG: --device needs an argument" >&2; exit 3; }
+                     ONLY_DEVICES+=("$2"); shift 2 ;;
+      -s|--no-smart) SKIP_SMART=1; shift ;;
+      -j|--json)     JSON=1; shift ;;
+      -v|--verbose)  VERBOSE=1; shift ;;
+      -h|--help)     usage; exit 0 ;;
+      --)            shift; while [ $# -gt 0 ]; do ONLY_DEVICES+=("$1"); shift; done ;;
+      -*)            echo "$PROG: unknown option '$1'" >&2; usage >&2; exit 3 ;;
+      *)             ONLY_DEVICES+=("$1"); shift ;;
+    esac
+  done
+}
+
+# Accept both "sdd" and "/dev/sdd"
+normalize_dev() {
+  local d="$1"
+  d="${d#/dev/}"
+  printf '%s\n' "$d"
+}
+
+# ---------- disk enumeration ----------
+list_disks() {
+  if [ "${#ONLY_DEVICES[@]}" -gt 0 ]; then
+    local d
+    for d in "${ONLY_DEVICES[@]}"; do
+      normalize_dev "$d"
+    done
+    return 0
+  fi
+  if have lsblk; then
+    lsblk -dn -o NAME,TYPE 2>/dev/null | awk '$2=="disk"{print $1}'
+  elif [ -d /sys/block ]; then
+    for d in /sys/block/*; do
+      n="${d##*/}"
+      case "$n" in
+        loop*|ram*|zram*|dm-*|md*|sr*) continue ;;
+      esac
+      printf '%s\n' "$n"
+    done
+  else
+    return 1
+  fi
+}
+
+# Model: lsblk first, then sysfs model only (never let vendor overwrite it).
+disk_model() {
+  local dev="$1" m=""
+  if have lsblk; then
+    m="$(lsblk -dn -o MODEL "/dev/$dev" 2>/dev/null | head -1)"
+  fi
+  if [ -z "$m" ] && [ -r "/sys/block/$dev/device/model" ]; then
+    m="$(cat "/sys/block/$dev/device/model" 2>/dev/null)"
+  fi
+  printf '%s' "$m"
+}
+
+disk_serial() {
+  local dev="$1" s=""
+  if have lsblk; then
+    s="$(lsblk -dn -o SERIAL "/dev/$dev" 2>/dev/null | head -1)"
+  fi
+  if [ -z "$s" ] && [ -r "/sys/block/$dev/device/serial" ]; then
+    s="$(cat "/sys/block/$dev/device/serial" 2>/dev/null)"
+  fi
+  printf '%s' "$s"
+}
+
+# ---------- SMART helpers ----------
+smart_field() {
+  # $1 = label including trailing colon; reads stdin
+  grep -m1 -F "$1" | sed 's/^[^:]*:[[:space:]]*//'
+}
+
+# Match ATA attribute by ID (names differ between vendors).
+# Prints "raw<TAB>when_failed" or nothing if the ID is absent.
+ata_attr_by_id() {
+  local id="$1"
+  awk -v id="$id" '$1==id {print $NF "\t" $(NF-1); exit}'
+}
+
+# WHEN_FAILED wording differs between smartctl versions:
+# "Fail", "Failed", "FAILING_NOW", "In_the_past".
+# "Old_age" is a TYPE value, never a WHEN_FAILED value — do not match it.
+when_failed_is_bad() {
+  local wf="${1,,}"
+  case "$wf" in
+    fail|failed|failing_now|in_the_past) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# smartctl exit code is a bitmask:
+#   1   command line problem
+#   2   could not open the device
+#   4   a SMART command failed
+#   8   the disk is FAILING
+#   16  an attribute is past its limit
+#   32  an attribute was past its limit at some time
+#   64  errors in the disk error log
+#   128 errors in the disk self-test log
+smartctl_exit_message() {
+  local rc="$1" msg=""
+  [ $(( rc & 1 )) -ne 0 ] && msg+="command line problem; "
+  [ $(( rc & 2 )) -ne 0 ] && msg+="could not open the device; "
+  [ $(( rc & 4 )) -ne 0 ] && msg+="a SMART command failed; "
+  [ $(( rc & 8 )) -ne 0 ] && msg+="the disk is FAILING; "
+  [ $(( rc & 16 )) -ne 0 ] && msg+="an attribute is past its limit; "
+  [ $(( rc & 32 )) -ne 0 ] && msg+="an attribute was past its limit at some time; "
+  [ $(( rc & 64 )) -ne 0 ] && msg+="errors in the disk error log; "
+  [ $(( rc & 128 )) -ne 0 ] && msg+="errors in the disk self-test log; "
+  printf '%s' "${msg%; }"
+}
+
+check_smart() {
+  local dev="/dev/$1"
+  if ! have smartctl; then
+    bump "$WARN"
+    [ "$JSON" -eq 0 ] && printf '%s  %swarning%s smartctl not installed — SMART unavailable for %s\n' "$C_YEL" "$C_YEL" "$C_OFF" "$dev"
+    return 0
+  fi
+  if [ "$(id -u)" -ne 0 ]; then
+    bump "$WARN"
+    [ "$JSON" -eq 0 ] && printf '%s  %swarning%s not running as root — SMART data may be unavailable for %s\n' "$C_YEL" "$C_YEL" "$C_OFF" "$dev"
+  fi
+
+  local out rc
+  out="$(smartctl -H -A "$dev" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    local msg
+    msg="$(smartctl_exit_message "$rc")"
+    if [ $(( rc & 8 )) -ne 0 ]; then
+      bump "$CRIT"
+      [ "$JSON" -eq 0 ] && printf '%s  %sCRITICAL%s %s (smartctl exit code %d)\n' "$C_DIM" "$C_RED" "$C_OFF" "$msg" "$rc"
+    else
+      bump "$WARN"
+      [ "$JSON" -eq 0 ] && printf '%s  %swarning%s %s (smartctl exit code %d)\n' "$C_DIM" "$C_YEL" "$C_OFF" "$msg" "$rc"
+    fi
+    if [ -z "$out" ]; then
+      return 0
+    fi
+  fi
+
+  # ATA overall health
+  local health
+  health="$(printf '%s\n' "$out" | grep -i 'overall-health self-assessment' | head -1)"
+  if [ -n "$health" ]; then
+    case "$health" in
+      *PASSED*) [ "$JSON" -eq 0 ] && printf '%s  %sPASSED%s SMART overall health\n' "$C_DIM" "$C_GRN" "$C_OFF" ;;
+      *FAILED*) bump "$CRIT"; [ "$JSON" -eq 0 ] && printf '%s  %sFAILED%s SMART overall health\n' "$C_DIM" "$C_RED" "$C_OFF" ;;
+      *)        bump "$WARN"; [ "$JSON" -eq 0 ] && printf '%s  %swarning%s SMART health indeterminate\n' "$C_DIM" "$C_YEL" "$C_OFF" ;;
+    esac
+  fi
+
+  # NVMe health fields
+  local cw pu media
+  cw="$(printf '%s\n' "$out" | smart_field 'Critical Warning:')"
+  pu="$(printf '%s\n' "$out" | smart_field 'Percentage Used:')"
+  media="$(printf '%s\n' "$out" | smart_field 'Media and Data Integrity Errors:')"
+
+  if [ -n "$cw" ] && [ "$cw" != "0x00" ]; then
+    bump "$CRIT"; [ "$JSON" -eq 0 ] && printf '%s  %sCRITICAL%s NVMe critical warning: %s\n' "$C_DIM" "$C_RED" "$C_OFF" "$cw"
+  fi
+  if [ -n "$media" ] && [ "$media" != "0" ]; then
+    bump "$WARN"; [ "$JSON" -eq 0 ] && printf '%s  %swarning%s NVMe media errors: %s\n' "$C_DIM" "$C_YEL" "$C_OFF" "$media"
+  fi
+  if [ -n "$pu" ]; then
+    local p="${pu%%%}"
+    if [ "$p" -ge 100 ] 2>/dev/null; then
+      bump "$CRIT"; [ "$JSON" -eq 0 ] && printf '%s  %sCRITICAL%s NVMe percentage used: %s\n' "$C_DIM" "$C_RED" "$C_OFF" "$pu"
+    elif [ "$p" -ge 90 ] 2>/dev/null; then
+      bump "$WARN"; [ "$JSON" -eq 0 ] && printf '%s  %swarning%s NVMe percentage used: %s\n' "$C_DIM" "$C_YEL" "$C_OFF" "$pu"
+    fi
+  fi
+
+  # ATA critical attributes, matched by ID (vendor names vary)
+  local id raw wf
+  for id in 5 10 184 187 188 197 198 199; do
+    local line
+    line="$(printf '%s\n' "$out" | ata_attr_by_id "$id")"
+    [ -z "$line" ] && continue
+    raw="${line%%$'\t'*}"
+    wf="${line##*$'\t'}"
+    case "$raw" in (*[!0-9]*|'') continue ;; esac
+    if when_failed_is_bad "$wf"; then
+      bump "$CRIT"
+      [ "$JSON" -eq 0 ] && printf '%s  %sCRITICAL%s attribute ID %s failed threshold (raw=%s, %s)\n' "$C_DIM" "$C_RED" "$C_OFF" "$id" "$raw" "$wf"
+    elif [ "$raw" -gt 0 ]; then
+      bump "$WARN"
+      [ "$JSON" -eq 0 ] && printf '%s  %swarning%s attribute ID %s raw=%s\n' "$C_DIM" "$C_YEL" "$C_OFF" "$id" "$raw"
+    fi
+    [ "$VERBOSE" -eq 1 ] && [ "$JSON" -eq 0 ] && printf '%s    ID %s raw=%s when_failed=%s%s\n' "$C_DIM" "$id" "$raw" "$wf" "$C_OFF"
+  done
+  return 0
+}
+
+# ---------- kernel log I/O errors ----------
+check_dmesg() {
+  local dev="$1"
+  have dmesg || return 0
+  local hits
+  hits="$(dmesg --level=err,crit,alert,emerg 2>/dev/null \
+          | grep -iE "I/O error|medium error|failed command|ata.*fail|nvme.*(timeout|abort|error)|blk_update_request" \
+          | grep -F "$dev" || true)"
+  if [ -n "$hits" ]; then
+    bump "$WARN"
+    [ "$JSON" -eq 0 ] && printf '%s  %swarning%s kernel log reports I/O errors for %s\n' "$C_DIM" "$C_YEL" "$C_OFF" "$dev"
+    [ "$VERBOSE" -eq 1 ] && [ "$JSON" -eq 0 ] && printf '%s%s%s\n' "$C_DIM" "$hits" "$C_OFF"
+  fi
+  return 0
+}
+
+# ---------- filesystem / read-only checks ----------
+check_fs() {
+  local dev="$1"
+  have lsblk || return 0
+
+  # Device must be visible to lsblk, even when SMART is skipped
+  local lsout
+  lsout="$(lsblk -dn -o NAME "/dev/$dev" 2>&1)"; local ls_rc=$?
+  if [ "$ls_rc" -ne 0 ] || [ -z "$lsout" ]; then
+    bump "$WARN"
+    [ "$JSON" -eq 0 ] && printf '%s  %swarning%s lsblk cannot see /dev/%s — device missing or unreadable\n' "$C_DIM" "$C_YEL" "$C_OFF" "$dev"
+    return 0
+  fi
+
+  # Device-level read-only flag (lsblk RO column is 1 or 0)
+  local ro
+  ro="$(lsblk -dn -o RO "/dev/$dev" 2>/dev/null | head -1)"
+  if [ "$ro" = "1" ]; then
+    bump "$CRIT"
+    [ "$JSON" -eq 0 ] && printf '%s  %sCRITICAL%s /dev/%s is flagged read-only by the kernel\n' "$C_DIM" "$C_RED" "$C_OFF" "$dev"
+  fi
+
+  # Filesystems mounted read-only (e.g. remounted after errors)
+  local parts line pname mnt opts
+  parts="$(lsblk -n -o NAME,MOUNTPOINT "/dev/$dev" 2>/dev/null | tail -n +2 || true)"
+  [ -z "$parts" ] && return 0
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    pname="$(awk '{print $1}' <<<"$line")"
+    mnt="$(awk '{print $2}' <<<"$line")"
+    [ -z "$mnt" ] || [ "$mnt" = "-" ] && continue
+    opts="$(awk -v m="$mnt" '$2==m {print $4; exit}' /proc/mounts 2>/dev/null)"
+    if [ -n "$opts" ] && [[ ",$opts," == *,ro,* ]]; then
+      bump "$CRIT"
+      [ "$JSON" -eq 0 ] && printf '%s  %sCRITICAL%s %s is mounted read-only (%s)\n' "$C_DIM" "$C_RED" "$C_OFF" "$pname" "$mnt"
+    fi
+  done <<<"$parts"
+  return 0
+}
+
+# ---------- JSON assembly ----------
+json_escape() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+# ---------- main ----------
+main() {
+  parse_args "$@"
+  setup_colors
+
+  local disks
+  if ! disks="$(list_disks)"; then
+    echo "$PROG: cannot enumerate disks (need lsblk or /sys/block)" >&2
+    exit 3
+  fi
+  [ -z "$disks" ] && { echo "$PROG: no disks found" >&2; exit 3; }
+
+  local json_items="" sep=""
+  while IFS= read -r dev; do
+    [ -z "$dev" ] && continue
+    local size model serial
+    if have lsblk; then
+      size="$(lsblk -dn -o SIZE "/dev/$dev" 2>/dev/null | head -1)"
+    fi
+    model="$(disk_model "$dev")"
+    serial="$(disk_serial "$dev")"
+
+    if [ "$JSON" -eq 0 ]; then
+      printf '%s=== %s ===%s\n' "$C_DIM" "$dev" "$C_OFF"
+      [ -n "$size" ]   && printf '  size:   %s\n' "$size"
+      [ -n "$model" ]  && printf '  model:  %s\n' "$model"
+      [ -n "$serial" ] && printf '  serial: %s\n' "$serial"
+    fi
+
+    # Reset per-disk severity BEFORE this disk's checks so status never carries over,
+    # then fold this disk's result into FINAL so the overall never loses it.
+    OVERALL=$OK
+    [ "$SKIP_SMART" -eq 0 ] && check_smart "$dev"
+    check_dmesg "$dev"
+    check_fs "$dev"
+    local dev_status=$OVERALL
+    bump_final "$dev_status"
+
+    if [ "$JSON" -eq 0 ]; then
+      case "$dev_status" in
+        0) printf '  %sstatus: OK%s\n' "$C_GRN" "$C_OFF" ;;
+        1) printf '  %sstatus: WARNING%s\n' "$C_YEL" "$C_OFF" ;;
+        2) printf '  %sstatus: CRITICAL%s\n' "$C_RED" "$C_OFF" ;;
+      esac
+      printf '\n'
+    fi
+
+    local st; case "$dev_status" in 0) st="ok";; 1) st="warning";; 2) st="unhealthy";; esac
+    json_items+="${sep}{\"device\":\"$(json_escape "$dev")\",\"status\":\"$st\",\"size\":\"$(json_escape "$size")\",\"model\":\"$(json_escape "$model")\",\"serial\":\"$(json_escape "$serial")\"}"
+    sep=","
+  done <<<"$disks"
+
+  if [ "$JSON" -eq 1 ]; then
+    local overall_str; case "$FINAL" in 0) overall_str="ok";; 1) overall_str="warning";; 2) overall_str="unhealthy";; esac
+    printf '{"overall":"%s","disks":[%s]}\n' "$overall_str" "$json_items"
+  else
+    case "$FINAL" in
+      0) printf '%sOverall: OK%s\n' "$C_GRN" "$C_OFF" ;;
+      1) printf '%sOverall: WARNING%s\n' "$C_YEL" "$C_OFF" ;;
+      2) printf '%sOverall: UNHEALTHY%s\n' "$C_RED" "$C_OFF" ;;
+    esac
+  fi
+  exit "$FINAL"
+}
+
+main "$@"

@@ -140,6 +140,11 @@ helpme() {
     echo "      Copies configuration files from one account to another."
     echo ""
 
+    echo -e "${fg_bright_blue}[Disks]${clr_restore}"
+    echo -e "  ${fg_bright_green}chkdsk [--json|--no-smart] [disk ...]${clr_restore}"
+    echo "      Checks the health of all attached disks, or only the named ones."
+    echo ""
+
     echo -e "${fg_bright_blue}[Miscellaneous]${clr_restore}"
     echo -e "  ${fg_bright_green}trim <string>${clr_restore}"
     echo "      Trims leading and trailing whitespace from a string."
