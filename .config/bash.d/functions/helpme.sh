@@ -22,7 +22,7 @@ helpme() {
 
     echo -e "${fg_bright_blue}[Weather and IP Functions]${clr_restore}"
     echo -e "  ${fg_bright_green}weather <location>${clr_restore}"
-    echo "      Displays weather information for a given location."
+    echo "      Displays the weather now and today for a city, zip code or airport."
     echo -e "  ${fg_bright_green}getip${clr_restore}"
     echo "      Retrieves your external (WAN) IP address."
     echo ""
@@ -140,7 +140,9 @@ helpme() {
     echo "      Copies configuration files from one account to another."
     echo ""
 
-    echo -e "${fg_bright_blue}[Disks]${clr_restore}"
+    echo -e "${fg_bright_blue}[Machine Health]${clr_restore}"
+    echo -e "  ${fg_bright_green}diagnostic [--no-smart]${clr_restore}"
+    echo "      Checks disks, space, memory, temperatures, services, kernel errors and network."
     echo -e "  ${fg_bright_green}chkdsk [--json|--no-smart] [disk ...]${clr_restore}"
     echo "      Checks the health of all attached disks, or only the named ones."
     echo ""

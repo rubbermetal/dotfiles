@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+#
+# diagnostic — check the health of this machine (started by the diagnostic function)
+#
+# Only reads, repairs nothing. Exit codes: 0 OK, 1 warning, 2 critical, 3 usage error.
+#
+set -uo pipefail
+
+ROOT="${DIAG_ROOT:-}"          # tests put a faked /proc and /sys here
+CHKDSK="$HOME/.local/share/chkdsk/chkdsk"
+NAMES=(OK WARNING CRITICAL)
+NO_SMART=0
+OVERALL=0
+
+# The section that is being checked
+STATUS=0
+DETAILS=()
+
+usage() {
+  cat <<'END'
+diagnostic — check the health of this machine: disks, disk space, memory,
+temperatures, failed services, kernel errors and network. Only reads.
+
+Usage: diagnostic [--no-smart | --help]
+
+  --no-smart   Check the disks without SMART (no sudo needed)
+  --help       Show this help
+
+Exit codes: 0 OK, 1 warning, 2 critical, 3 usage error
+END
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# problem SEVERITY TEXT: remember what is wrong in this section
+problem() {
+  [ "$1" -gt "$STATUS" ] && STATUS="$1"
+  DETAILS+=("$2")
+}
+
+# report NAME TEXT: print the section and start the next one
+report() {
+  local color="" off="" detail
+  if [ -t 1 ]; then
+    color=$'\033[3'"$(( STATUS == 0 ? 2 : STATUS == 1 ? 3 : 1 ))m"
+    off=$'\033[0m'
+  fi
+  printf '%-13s %s%-9s%s %s\n' "$1" "$color" "${NAMES[STATUS]}" "$off" "$2"
+  for detail in ${DETAILS[@]+"${DETAILS[@]}"}; do
+    [ -n "$detail" ] && printf '    %s\n' "$detail"
+  done
+  [ "$STATUS" -gt "$OVERALL" ] && OVERALL="$STATUS"
+  STATUS=0
+  DETAILS=()
+}
+
+check_disks() {
+  [ -f "$CHKDSK" ] || { report "Disks" "not checked: chkdsk not installed"; return; }
+
+  local cmd=(sudo bash "$CHKDSK") out rc line disk=""
+  [ "$(id -u)" -eq 0 ] && cmd=(bash "$CHKDSK")
+  [ "$NO_SMART" -eq 1 ] && cmd=(bash "$CHKDSK" --no-smart)
+  out="$("${cmd[@]}")"
+  rc=$?
+
+  if [ "$rc" -gt 2 ]; then
+    problem 1 "chkdsk did not run (exit code $rc)"
+  else
+    STATUS="$rc"
+    while read -r line; do
+      case "$line" in
+        "=== "*)           disk="${line#=== }"; disk="${disk% ===}" ;;
+        "warning "*)       DETAILS+=("$disk: ${line#warning }") ;;
+        CRITICAL*|FAILED*) DETAILS+=("$disk: $line") ;;
+      esac
+    done <<<"$out"
+  fi
+  report "Disks" ""
+}
+
+check_space() {
+  have df || { report "Disk space" "not checked: df not installed"; return; }
+
+  local device type blocks used free percent mount seen=" " top=-1 fullest=""
+  while read -r device type blocks used free percent mount; do
+    percent="${percent%\%}"
+    [[ "$percent" =~ ^[0-9]+$ ]] || continue          # the header
+    [[ "$seen" == *" $device "* ]] && continue       # btrfs: one disk, many mount points
+    seen+="$device "
+    [ "$percent" -gt "$top" ] && { top="$percent"; fullest="$mount"; }
+    if [ "$percent" -ge 95 ]; then
+      problem 2 "$mount is $percent% full"
+    elif [ "$percent" -ge 90 ]; then
+      problem 1 "$mount is $percent% full"
+    fi
+  done < <(df -PT -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs -x iso9660 2>/dev/null)
+  report "Disk space" "fullest $fullest $top%"
+}
+
+check_memory() {
+  local free
+  free="$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if (t > 0) print int(a * 100 / t)}' "$ROOT/proc/meminfo" 2>/dev/null)"
+  [ -n "$free" ] || { report "Memory" "not checked: no /proc/meminfo"; return; }
+  [ "$free" -lt 10 ] && STATUS=1
+  [ "$free" -lt 5 ] && STATUS=2
+  report "Memory" "$free% available"
+}
+
+# temperature NAME DEGREES LIMIT
+temperature() {
+  [ "$2" -gt "$HIGHEST" ] && HIGHEST="$2"
+  if [ "$2" -ge "$3" ]; then
+    problem 2 "$1 is $2 C"
+  elif [ "$2" -gt $(( $3 - 10 )) ]; then
+    problem 1 "$1 is $2 C"
+  fi
+}
+
+check_temperatures() {
+  local input value limit name label
+  HIGHEST=0
+  for input in "$ROOT"/sys/class/hwmon/hwmon*/temp*_input; do
+    value="$(cat "$input" 2>/dev/null)" || continue
+    [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -gt 0 ] || continue
+    name="$(cat "${input%/*}/name" 2>/dev/null)"
+    label="$(cat "${input%_input}_label" 2>/dev/null)"
+    limit="$(cat "${input%_input}_crit" 2>/dev/null)"
+    [[ "$limit" =~ ^[0-9]+$ ]] && [ "$limit" -gt 0 ] || limit=100000
+    temperature "$name${label:+ $label}" $(( value / 1000 )) $(( limit / 1000 ))
+  done
+  if have nvidia-smi; then
+    while IFS= read -r name; do
+      value="${name##*, }"
+      [[ "$value" =~ ^[0-9]+$ ]] && temperature "${name%, *}" "$value" 95
+    done < <(nvidia-smi --query-gpu=name,temperature.gpu --format=csv,noheader,nounits 2>/dev/null)
+  fi
+  if [ "$HIGHEST" -eq 0 ]; then
+    report "Temperatures" "not checked: no sensors"
+  else
+    report "Temperatures" "highest $HIGHEST C"
+  fi
+}
+
+check_services() {
+  have systemctl || { report "Services" "not checked: systemctl not installed"; return; }
+
+  local unit rest
+  while read -r unit rest; do
+    [ -n "$unit" ] && problem 1 "$unit failed"
+  done < <(systemctl --failed --no-legend --plain 2>/dev/null)
+  while read -r unit rest; do
+    [ -n "$unit" ] && problem 1 "$unit failed (user)"
+  done < <(systemctl --user --failed --no-legend --plain 2>/dev/null)
+  if [ "$STATUS" -eq 0 ]; then
+    report "Services" "none failed"
+  else
+    report "Services" "${#DETAILS[@]} failed"
+  fi
+}
+
+check_kernel() {
+  have journalctl || { report "Kernel" "not checked: journalctl not installed"; return; }
+
+  local lines count line
+  lines="$(journalctl -k -p 3 -b --since -24h -o cat --no-pager -q 2>/dev/null | grep -v '^[[:space:]]*$')"
+  [ -n "$lines" ] || { report "Kernel" "no errors in the last 24 hours"; return; }
+  count="$(wc -l <<<"$lines")"
+  while IFS= read -r line; do
+    problem 1 "${line:0:150}"
+  done < <(awk '{last[$0] = NR} END {for (l in last) print last[l] "\t" l}' <<<"$lines" | sort -n | cut -f2- | tail -5)
+  report "Kernel" "$count errors in the last 24 hours"
+}
+
+check_network() {
+  local tool
+  for tool in ip ping getent; do
+    have "$tool" || { report "Network" "not checked: $tool not installed"; return; }
+  done
+  if [ -z "$(ip route show default 2>/dev/null)" ]; then
+    STATUS=2; report "Network" "no default route"
+  elif ! ping -c 1 -W 3 1.1.1.1 >/dev/null 2>&1; then
+    STATUS=2; report "Network" "no internet"
+  elif ! getent hosts example.com >/dev/null 2>&1; then
+    STATUS=1; report "Network" "names are not found (DNS)"
+  else
+    report "Network" "internet and DNS work"
+  fi
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)     usage; exit 0 ;;
+    -s|--no-smart) NO_SMART=1 ;;
+    *)             echo "diagnostic: unknown option '$arg'" >&2; usage >&2; exit 3 ;;
+  esac
+done
+
+echo "diagnostic: $(uname -n), Linux $(uname -r), $(uptime -p 2>/dev/null)"
+check_disks
+check_space
+check_memory
+check_temperatures
+check_services
+check_kernel
+check_network
+echo "Overall: ${NAMES[OVERALL]}"
+exit "$OVERALL"

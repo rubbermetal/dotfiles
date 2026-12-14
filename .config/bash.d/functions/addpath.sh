@@ -7,80 +7,76 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 fi
 
 ###############################################################################
-# addpath: Add (or remove) a directory to/from an environment variable.
-# Default variable is PATH; use the optional parameters "first" to add at the
-# beginning or "remove" to delete the entry.
+# addpath: Add a directory to PATH, or remove it. The order of the others stays.
+#
+# Usage:
+#   addpath <dir>                    add at the end
+#   addpath <dir> first              add at the beginning
+#   addpath <dir> remove             take it out
+#   addpath <dir> first verbose      also say what was done
+#
+# For another variable set AP_VAR_NAME (and AP_VAR_DELIM when it is not ':'):
+#   AP_VAR_NAME=MANPATH; addpath ~/man
+#
+# A directory that is already there is not added again; one that does not exist
+# is not added. Works in bash and zsh.
+# Returns: 0 done or already there, 1 no such directory or wrong use.
 ###############################################################################
 addpath() {
-    shopt -s extglob
-    local new_entry="$1"
-    local position="${2:-}"  # Options: "first", "remove", or empty (append)
-    local verbose="${3:-}"
+    local entry="${1:-}" position="${2:-}" verbose="${3:-}"
+    local var="${AP_VAR_NAME:-PATH}" delim="${AP_VAR_DELIM:-:}"
+    local old="" rest="" item="" new="" count=0 found=0
+    unset AP_VAR_NAME
 
-    # Helper functions for verbose output and joining arrays.
-    __addpath_verb() { [[ -n "$verbose" ]] && echo "-- $1"; }
-    __addpath_join() { local IFS="${AP_VAR_DELIM}"; echo "$*"; }
-
-    # Use defaults if not set.
-    [[ -z "${AP_VAR_NAME}" ]] && AP_VAR_NAME="PATH"
-    [[ -z "${AP_VAR_DELIM}" ]] && AP_VAR_DELIM=":"
-
-    # For Bash 4+, build an associative array to avoid duplicates.
-    if (( BASH_VERSINFO[0] >= 4 )); then
-        declare -A current_paths
-        local index=0
-        IFS="${AP_VAR_DELIM}" read -r -a path_array <<< "${!AP_VAR_NAME}"
-        for path in "${path_array[@]}"; do
-            current_paths["$path"]="$index"
-            ((index++))
-        done
-    else
-        __addpath_verb "Warning: Old Bash version detected. Some features are disabled."
-        if [[ "$position" == "first" ]]; then
-            eval "${AP_VAR_NAME}=\"${new_entry}${AP_VAR_DELIM}\$(eval echo \${${AP_VAR_NAME}})\""
-            __addpath_verb "Added ${new_entry} to beginning of ${AP_VAR_NAME}"
-        elif [[ "$position" == "remove" ]]; then
-            __addpath_verb "Removal requested; skipping re-addition of '${new_entry}'."
-        else
-            eval "${AP_VAR_NAME}=\"\$(eval echo \${${AP_VAR_NAME}})${AP_VAR_DELIM}${new_entry}\""
-            __addpath_verb "Added ${new_entry} to end of ${AP_VAR_NAME}"
-        fi
-        export "${AP_VAR_NAME}"
-        unset AP_VAR_NAME
-        return
+    case "$entry" in
+        ""|-h|--help)
+            echo "Usage: addpath <dir> [first|remove] [verbose]"
+            return 1 ;;
+        *"$delim"*)
+            echo "Error: a directory with '$delim' in its name cannot be in $var." >&2
+            return 1 ;;
+    esac
+    if ! [[ "$var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+        echo "Error: '$var' is not a variable name." >&2
+        return 1
     fi
 
-    # Remove trailing slash from new_entry.
-    [[ "$new_entry" =~ (.+)/$ ]] && new_entry="${BASH_REMATCH[1]}"
-    if [[ ! -d "$new_entry" ]]; then
-        __addpath_verb "Error: ${new_entry} does not exist or is not a directory."
-        [[ "$position" == "remove" ]] && __addpath_verb "Removal requested."
-        unset AP_VAR_NAME
-        return
+    [[ "$entry" == "/" ]] || entry="${entry%/}"
+    if [[ "$position" != "remove" && ! -d "$entry" ]]; then
+        [[ -n "$verbose" ]] && echo "-- Error: $entry does not exist or is not a directory."
+        return 1
     fi
 
-    # Rebuild PATH without the new_entry (if already present).
-    local updated_paths=()
-    for p in "${!current_paths[@]}"; do
-        if [[ "$p" != "$new_entry" ]]; then
-            updated_paths+=( "$p" )
-        else
-            __addpath_verb "${new_entry} is already in ${AP_VAR_NAME}."
-            [[ "$position" != "remove" ]] && { __addpath_verb "Not re-adding."; unset AP_VAR_NAME; return; }
+    # Copy the list without the entry, in the same order.
+    eval "old=\"\${$var-}\""
+    [[ -n "$old" ]] && rest="$old$delim"
+    while [[ -n "$rest" ]]; do
+        item="${rest%%"$delim"*}"
+        rest="${rest#*"$delim"}"
+        if [[ "$item" == "$entry" || "$item" == "$entry/" ]]; then
+            found=1
+            continue
         fi
+        [[ "$count" -gt 0 ]] && new="$new$delim"
+        new="$new$item"
+        count=$((count + 1))
     done
 
-    if [[ "$position" == "first" ]]; then
-        updated_paths=( "$new_entry" "${updated_paths[@]}" )
-        __addpath_verb "Added ${new_entry} to beginning of ${AP_VAR_NAME}"
-    elif [[ "$position" == "remove" ]]; then
-        __addpath_verb "Removed ${new_entry} from ${AP_VAR_NAME}"
+    if [[ "$position" == "remove" ]]; then
+        [[ -n "$verbose" && "$found" -eq 1 ]] && echo "-- Removed $entry from $var"
+        [[ -n "$verbose" && "$found" -eq 0 ]] && echo "-- $entry is not in $var."
+    elif [[ "$found" -eq 1 ]]; then
+        [[ -n "$verbose" ]] && echo "-- $entry is already in $var. Not re-adding."
+        return 0
+    elif [[ "$count" -eq 0 ]]; then
+        new="$entry"
+    elif [[ "$position" == "first" ]]; then
+        new="$entry$delim$new"
     else
-        updated_paths+=( "$new_entry" )
-        __addpath_verb "Added ${new_entry} to end of ${AP_VAR_NAME}"
+        new="$new$delim$entry"
     fi
+    [[ -n "$verbose" && "$position" != "remove" ]] && echo "-- Added $entry to the ${position:-end} of $var"
 
-    eval "${AP_VAR_NAME}=\"\$(__addpath_join ${updated_paths[@]})\""
-    export "${AP_VAR_NAME}"
-    unset AP_VAR_NAME
+    eval "$var=\"\$new\""
+    export "$var"
 }

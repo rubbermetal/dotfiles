@@ -6,21 +6,29 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     exit 1
 fi
 
-# Bash only. zsh has its own repeat loop (repeat 3 echo hi) and cannot define a function with that name,
-# so the loader skips this file there.
-# Usage:
-#   repeat 3 echo hello      # runs the command 3 times
-
-# repeat: Repeat a command n times.
-repeat() {
-    if [[ -z "$1" || "$1" -le 0 ]]; then
-        echo "Usage: repeat <n> <command>"
-        return 1
-    fi
-    local max="$1"
-    shift
-    local i
-    for (( i=1; i<=max; i++ )); do
-        eval "$@"
-    done
-}
+###############################################################################
+# repeat: Run a command n times.
+#
+# Usage, in bash and zsh:
+#   repeat 3 echo hello
+#   repeat 3 eval 'date; sleep 1'     several commands
+#
+# zsh has this built in as a word of its language, so nothing is defined there.
+# The bash version below is in quotes (eval) because zsh cannot even read a
+# function with that name.
+###############################################################################
+if [ -n "${BASH_VERSION-}" ]; then
+    eval 'repeat() {
+        if ! [[ "${1:-}" =~ ^[0-9]+$ ]] || (( 10#$1 == 0 || $# < 2 )); then
+            echo "Usage: repeat <n> <command>"
+            return 1
+        fi
+        local _repeat_n=$((10#$1)) _repeat_cmd="$2"
+        shift 2
+        # The first word goes through eval, so aliases work; the others stay as they are, also with spaces.
+        (( $# > 0 )) && _repeat_cmd+="$(printf " %q" "$@")"
+        while (( _repeat_n-- > 0 )); do
+            eval "$_repeat_cmd"
+        done
+    }'
+fi

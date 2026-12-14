@@ -59,6 +59,6 @@ say() {
         mpg123 -q "$temp_file" </dev/null || result=1
     fi
 
-    rm -f "$temp_file"
+    command rm -f "$temp_file"
     return "$result"
 }

@@ -62,7 +62,7 @@ chmodcalc() {
         local part=()
         local i
         for (( i=0; i<3; i++ )); do
-            local digit="${octal:i:1}"
+            local digit="${octal:$i:1}"   # $i, not i: zsh reads :i as a modifier
             case "$digit" in
                 0) part[i]="---" ;;
                 1) part[i]="--x" ;;

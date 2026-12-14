@@ -1,9 +1,7 @@
 """The dotfiles' alias and function files must load in bash AND zsh (the loader skips a file zsh cannot parse).
 
 BASH_ONLY files are allowed to fail in zsh, and the test below checks that they really do, so the
-list cannot hide a file that was fixed or a new problem.
-  addpath.sh  uses associative arrays, `read -a`, ${!var} and BASH_REMATCH (a real bash-only tool)
-  repeat.sh   a function called `repeat`, a reserved word in zsh (zsh has its own: repeat 3 echo hi)
+list cannot hide a file that was fixed or a new problem. It is empty now: every file loads in both.
 """
 import os
 import pathlib
@@ -15,7 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BASHD = ROOT / ".config" / "bash.d"
 FUNCTIONS = sorted((BASHD / "functions").glob("*.sh"))
 ALIASES = sorted((BASHD / "aliases").glob("*.sh"))
-BASH_ONLY = {"addpath.sh", "repeat.sh"}
+BASH_ONLY = set()
 
 SHELLS = [
     pytest.param(["bash", "-c"], id="bash"),

@@ -7,22 +7,37 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 fi
 
 ###############################################################################
-# Weather and IP Functions
+# weather: Show the weather now and the forecast for today, from wttr.in.
+#
+# Usage:
+#   weather Chicago
+#   weather New York
+#   weather 60601            zip code
+#   weather ORD              airport
+#
+# Needs curl. Returns: 0 shown, 1 no location or no answer.
 ###############################################################################
-
-# weather: Display weather information for a given location.
 weather() {
-    local location="$1"
-    if [[ -z "$location" ]]; then
-        echo "Usage: weather <location>"
+    local place="$*" options="1&n&F&u"   # today, narrow, no advertising, US units
+
+    if [[ -z "$place" ]]; then
+        echo "Usage: weather <location>   (city, zip code or airport)"
         return 1
     fi
-    if ! command -v elinks &>/dev/null; then
-        echo "Error: 'elinks' is required for this function."
+    if [[ "$place" == *[?\&#%/]* ]]; then
+        echo "Error: '$place' is not a location." >&2
         return 1
     fi
-    # Fetch weather from Google search results (may break if Google changes its format).
-    elinks -dump "http://www.google.com/search?hl=en&q=weather+${location}" \
-        | grep -A 5 -m 1 "Weather for" \
-        | sed 's;\[26\]Add to iGoogle\[27\]IMG;;g'
+    if ! command -v curl &>/dev/null; then
+        echo "Error: 'curl' is required for this function." >&2
+        return 1
+    fi
+
+    [[ -t 1 ]] || options="$options&T"   # no colors in a file or a pipe
+    place="$(printf '%s' "$place" | tr ' ' '+')"
+
+    if ! command curl -fsS -m 20 "https://wttr.in/$place?$options" 2>/dev/null; then
+        echo "Error: no weather for '$*'. Wrong location, no internet, or wttr.in is down." >&2
+        return 1
+    fi
 }

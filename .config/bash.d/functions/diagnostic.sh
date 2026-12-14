@@ -7,47 +7,31 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 fi
 
 ###############################################################################
-# diagnostic Function
+# diagnostic: Check the health of this machine.
 #
-# This function checks that:
-#   1. The level-2.sh script exists at $HOME/.local/bin/level-2.sh.
-#   2. The script is executable.
-#   3. (Optional) 'sh' is available to run the script.
-#
-# If all checks pass, the function executes the level-2.sh script using sh,
-# passing along any arguments. Otherwise, it prints an error message and
-# returns an appropriate non-zero exit status.
+# Disks (with chkdsk), disk space, memory, temperatures, failed services,
+# kernel errors and network. Only reads, repairs nothing. Asks for the sudo
+# password for the disks.
 #
 # Usage:
-#   diagnostic [arguments]
+#   diagnostic
+#   diagnostic --no-smart     disks without SMART, no sudo needed
+#   diagnostic --help
 #
-# Author: Your Name
+# Returns: 0 OK, 1 warning, 2 critical, 3 usage error.
+#
+# The program is $HOME/.local/share/diagnostic/diagnostic.
+#
+# Author: Clay Grace
 # Date: 2025-03-27
 ###############################################################################
 diagnostic() {
-    local diag_path="$HOME/.local/bin/level-2"
+    local script="$HOME/.local/share/diagnostic/diagnostic"
 
-    # Check if the level-2.sh script exists.
-    if [[ ! -f "$diag_path" ]]; then
-        echo "Error: level-2 script not found at $diag_path." >&2
+    if [[ ! -f "$script" ]]; then
+        echo "Error: diagnostic script not found at $script. Run the dotfiles install.sh." >&2
         return 127
     fi
 
-    # Check if the level-2.sh script is executable.
-    if [[ ! -x "$diag_path" ]]; then
-        echo "Error: level-2 script at $diag_path is not executable." >&2
-        return 126
-    fi
-
-    # Optionally, ensure 'sh' is available (this is usually always present).
-    if ! command -v sh >/dev/null 2>&1; then
-        echo "Error: 'sh' command is not available." >&2
-        return 127
-    fi
-
-    # Execute the level-2.sh script using sh, passing any provided arguments.
-     "$diag_path" "$@"
-    local exit_code=$?
-    return "$exit_code"
+    bash "$script" "$@"
 }
-
