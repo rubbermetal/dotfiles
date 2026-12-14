@@ -18,8 +18,13 @@
 # size is fixed by the server (-c), so there is no num_ctx here. max_tokens must be big enough for the
 # WHOLE file the model rewrites: 4608 cut off a 650 line main.js (the reply stops, aider drops it and
 # prints "hit a token limit"). Run the server with -c 32768 when the prompt plus this reply exceed 16k.
+# Thinking counts toward max_tokens. Without a limit Qwen 4 sometimes used all of it to think and wrote an empty
+# file after 10 to 20 minutes, so it may think for half of it; then it is told to write the answer.
 - name: openai/bonsai
   edit_format: whole
   extra_params:
     temperature: 0.1
     max_tokens: 16384
+    extra_body:
+      reasoning_budget_tokens: 8192
+      reasoning_budget_message: "\n\nI have thought long enough. Now I write the answer.\n"
