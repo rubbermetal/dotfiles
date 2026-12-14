@@ -1,57 +1,64 @@
-##############################################################>
+###############################################################################
 # Prevent Direct Execution
-##############################################################>
+###############################################################################
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-echo "This script is meant to be sourced, not executed directly."
-exit 1
+    echo "This script is meant to be sourced, not executed directly."
+    exit 1
 fi
 
+###############################################################################
+# say: Speak text aloud with Google text-to-speech.
+#
+# The text is sent to Google, so do not use it for anything private.
+#
+# Usage:
+#   say "Hello, world"
+#   echo "Hello" | say
+#
+# Needs gtts-cli (on PATH or in ~/venv/bin) and mpv or mpg123.
+# Returns: 0 spoken, 1 nothing to say, a missing program or a failure.
+###############################################################################
 say() {
-    # -----------------------------------------------------------------------------
-    # say_text - Convert input text to speech using Google TTS and play the audio.
-    #
-    # Usage:
-    #   say_text "Hello, world"
-    #   echo "Hello" | say_text
-    # -----------------------------------------------------------------------------
+    local gtts_cmd="gtts-cli" player="" text="" temp_file="" result=0
 
-    local gtts_cmd="$HOME/venv/bin/gtts-cli"
-    local audio_player="mpv"
-    local temp_file
-    temp_file=$(mktemp --suffix=".mp3")
-
-    # Clean up the temp file on exit
-    cleanup() {
-        rm -f "$temp_file"
-    }
-    trap cleanup EXIT
-
-    # Check if gtts-cli exists
-    if [[ ! -x "$gtts_cmd" ]]; then
-        echo "Error: gtts-cli not found at $gtts_cmd"
+    if ! command -v "$gtts_cmd" &>/dev/null; then
+        gtts_cmd="$HOME/venv/bin/gtts-cli"
+    fi
+    if ! command -v "$gtts_cmd" &>/dev/null; then
+        echo "Error: gtts-cli not found. Install it with: uv tool install gTTS" >&2
         return 1
     fi
 
-    # Check for audio player
-    if ! command -v "$audio_player" &>/dev/null; then
-        echo "Error: Audio player '$audio_player' not found."
+    if command -v mpv &>/dev/null; then
+        player="mpv"
+    elif command -v mpg123 &>/dev/null; then
+        player="mpg123"
+    else
+        echo "Error: no audio player found, install mpv or mpg123." >&2
         return 1
     fi
 
-    # Determine the input text
-    local text
-    if [[ -n "$1" ]]; then
+    if [[ "$#" -gt 0 ]]; then
         text="$*"
     elif [[ ! -t 0 ]]; then
-        text=$(cat)
-    else
-        echo "Usage: say_text 'hello world' or echo 'hi' | say_text"
+        text="$(cat)"
+    fi
+    if [[ -z "$text" ]]; then
+        echo "Usage: say 'hello world' or echo 'hi' | say" >&2
         return 1
     fi
 
-    # Convert text to speech
-    "$gtts_cmd" -l en -o "$temp_file" "$text"
+    temp_file="$(mktemp --suffix=.mp3)" || return 1
 
-    # Play the audio
-    "$audio_player" --no-video "$temp_file" &>/dev/null
+    if ! "$gtts_cmd" -l en -o "$temp_file" -- "$text"; then
+        echo "Error: could not make the speech (no internet?)." >&2
+        result=1
+    elif [[ "$player" == "mpv" ]]; then
+        mpv --no-video "$temp_file" &>/dev/null </dev/null || result=1
+    else
+        mpg123 -q "$temp_file" </dev/null || result=1
+    fi
+
+    rm -f "$temp_file"
+    return "$result"
 }
