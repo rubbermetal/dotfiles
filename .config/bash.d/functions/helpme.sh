@@ -77,6 +77,8 @@ helpme() {
     echo "      Runs a command in the background and disowns it."
     echo -e "  ${fg_bright_green}csvview <file>${clr_restore}"
     echo "      Views a CSV file with aligned columns."
+    echo -e "  ${fg_bright_green}csv <file> [\"SQL on table t\"]${clr_restore}"
+    echo "      CSV as a boxed table (quoted commas kept); optional SQL to filter or sort."
     echo ""
 
     echo -e "${fg_bright_blue}[Trash Management]${clr_restore}"
