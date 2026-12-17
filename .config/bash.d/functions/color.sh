@@ -40,35 +40,45 @@ colors() {
     local BOLD="${ESC}[1m"
 
     # Print header information.
-    printf "Color escapes: %s\n" '\\e[${value};...;${value}m'
+    printf "Color escapes: %s\n" '\e[${value};...;${value}m'
     printf "Values 30..37 are %sforeground colors%s\n" "${ESC}[33m" "${RESET}"
     printf "Values 40..47 are %sbackground colors%s\n" "${ESC}[43m" "${RESET}"
     printf "Value  1 gives a %sbold-faced look%s\n\n" "${BOLD}" "${RESET}"
 
+    # Counting loops, not {40..47}: zsh loads this file under "emulate sh",
+    # which has no brace ranges.
+    # Each cell is 12 columns wide (" TEXT BOLD |"); the label column is 8.
+    local LINE
+    LINE=$(printf '%*s' 104 '' | tr ' ' '-')
+
     # Print header row for background codes.
-    printf "         "  # Initial spacing for the first column.
-    local bgc
-    for bgc in {40..47}; do
-        printf "%15s" "bg=$bgc"
+    printf "%8s" ""
+    local bgc=40
+    while [ "$bgc" -le 47 ]; do
+        printf " %-11s" "bg=$bgc"
+        bgc=$((bgc + 1))
     done
     echo
-    echo "-------------------------------------------------------------------------------"
+    echo "$LINE"
 
     # Loop through foreground codes (30..37).
-    local fgc vals
-    for fgc in {30..37}; do
+    local fgc=30 vals
+    while [ "$fgc" -le 37 ]; do
         # Print the foreground code label.
         printf "fg=%-2d   " "$fgc"
         # For each background code, print a sample cell.
-        for bgc in {40..47}; do
+        bgc=40
+        while [ "$bgc" -le 47 ]; do
             vals="${fgc};${bgc}"
             # Print a cell with normal and bold text samples.
             printf " %sTEXT%s" "${ESC}[${vals}m" "${RESET}"
             printf " %sBOLD%s" "${ESC}[${vals};1m" "${RESET}"
             printf " |"
+            bgc=$((bgc + 1))
         done
         echo    # Newline after each foreground row.
-        echo "-------------------------------------------------------------------------------"
+        echo "$LINE"
+        fgc=$((fgc + 1))
     done
 }
 
