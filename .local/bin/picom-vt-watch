@@ -1,0 +1,70 @@
+#!/bin/sh
+# picom-vt-watch
+#
+# Runs in the background of an X desktop that lives on Linux console tty1.
+# picom draws only black after the user switches away (Ctrl+Alt+F2) and back;
+# this script notices the return and restarts picom.
+#
+# Plain POSIX sh only: no bash-only syntax, no double-bracket tests,
+# no errexit option (a failing command must not end the loop).
+#
+# Settings (environment variables, each with a default):
+#   PVW_ACTIVE    file holding the console on screen, like "tty1"
+#                 default /sys/class/tty/tty0/active
+#   PVW_VT        the desktop's console                 default tty1
+#   PVW_INTERVAL  seconds between checks (may be 0.1)  default 1
+#   PVW_SETTLE    seconds to wait after the return     default 1
+#   PVW_RUNNING   command; exit status 0 when picom runs
+#   PVW_STOP      command that stops picom
+#   PVW_START     command that starts picom
+#   PVW_PARENT    process id to follow                 default $PPID
+#
+# The three command settings are whole command lines with arguments and are
+# run with eval, with stdout and stderr sent to /dev/null.
+
+PVW_ACTIVE=${PVW_ACTIVE:-/sys/class/tty/tty0/active}
+PVW_VT=${PVW_VT:-tty1}
+PVW_INTERVAL=${PVW_INTERVAL:-1}
+PVW_SETTLE=${PVW_SETTLE:-1}
+PVW_RUNNING=${PVW_RUNNING:-'pgrep -u "$(id -u)" -x picom'}
+PVW_STOP=${PVW_STOP:-'pkill -u "$(id -u)" -x picom'}
+PVW_START=${PVW_START:-'picom -b'}
+PVW_PARENT=${PVW_PARENT:-${PPID:-1}}
+
+# read_active: print the first line of PVW_ACTIVE.
+# A missing or unreadable file yields an empty value and is not an error:
+# cat's stderr is silenced, so nothing is ever printed because of it.
+read_active() {
+    line=$(cat -- "$PVW_ACTIVE" 2>/dev/null | sed -n '1p')
+    printf '%s\n' "$line"
+}
+
+# Remember where we are before the loop starts.
+prev=$(read_active)
+
+while :; do
+    sleep "$PVW_INTERVAL"
+
+    # Check the parent BEFORE reading the file, so the script ends within one
+    # interval after the desktop is gone.
+    if ! kill -0 "$PVW_PARENT" 2>/dev/null; then
+        exit 0
+    fi
+
+    cur=$(read_active)
+
+    # A return is only the change from another value to PVW_VT.
+    if [ "$cur" = "$PVW_VT" ] && [ "$prev" != "$PVW_VT" ]; then
+        sleep "$PVW_SETTLE"
+
+        # Never start picom that was not running (maybe stopped on purpose).
+        if eval "$PVW_RUNNING" >/dev/null 2>&1; then
+            eval "$PVW_STOP" >/dev/null 2>&1
+            sleep 0.5
+            eval "$PVW_START" >/dev/null 2>&1
+            printf 'picom restarted after the return to %s\n' "$PVW_VT"
+        fi
+    fi
+
+    prev=$cur
+done
