@@ -1,0 +1,32 @@
+Change .local/bin/picom-vt-watch so the default desktop console is detected
+instead of always being tty1. Keep everything else exactly as it is: the loop,
+the parent check, the restart commands, the message, plain POSIX sh (no [[ ]],
+no set -e, no bash-only syntax).
+
+WHY
+X can be started from any console (startx on tty2 puts the desktop on tty2).
+The script is started from ~/.xinitrc, so it runs with the desktop's console as
+its controlling terminal. `ps -o tty= -p $$` prints that terminal's name in the
+same form /sys/class/tty/tty0/active uses: "tty2". (Under a pseudo-terminal it
+prints for example "pts/4"; with no terminal it prints "?".)
+
+THE RULES (tests/test_picom_vt_watch.py checks each)
+R1. If PVW_VT is set (non-empty), use it unchanged. Set it with the existing
+    ${PVW_VT:-...} style so a value given by the caller always wins.
+R2. Otherwise PVW_VT is the script's own controlling terminal:
+      tty=$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')
+    with all spaces removed.
+R3. If that result is empty or "?", PVW_VT is tty1 (the old default).
+R4. Nothing else changes. The message stays
+      picom restarted after the return to $PVW_VT
+    so with the detected default it names the detected terminal.
+R5. Update the header comments: the first lines should say the desktop's
+    console is detected (the terminal the script runs on, as ps -o tty= names
+    it, tty1 when there is none) instead of saying the desktop lives on tty1,
+    and the PVW_VT line in the Settings list should read
+      PVW_VT  the desktop's console   default: the script's own terminal, else tty1
+
+TRAPS
+- Never let the ps result replace a PVW_VT the caller gave.
+- Strip the spaces ps pads with: "tty2 " must become "tty2".
+- `$$` is the script's own process id; do not use $PPID for this.

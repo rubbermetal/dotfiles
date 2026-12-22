@@ -1,9 +1,11 @@
 #!/bin/sh
 # picom-vt-watch
 #
-# Runs in the background of an X desktop that lives on Linux console tty1.
-# picom draws only black after the user switches away (Ctrl+Alt+F2) and back;
-# this script notices the return and restarts picom.
+# Runs in the background of an X desktop. The desktop's console is detected:
+# it is the terminal this script runs on, named the way ps -o tty= names it
+# (tty1 when there is no terminal). picom draws only black after the user
+# switches away (Ctrl+Alt+F2) and back; this script notices the return and
+# restarts picom.
 #
 # Plain POSIX sh only: no bash-only syntax, no double-bracket tests,
 # no errexit option (a failing command must not end the loop).
@@ -11,7 +13,7 @@
 # Settings (environment variables, each with a default):
 #   PVW_ACTIVE    file holding the console on screen, like "tty1"
 #                 default /sys/class/tty/tty0/active
-#   PVW_VT        the desktop's console                 default tty1
+#   PVW_VT        the desktop's console   default: the script's own terminal, else tty1
 #   PVW_INTERVAL  seconds between checks (may be 0.1)  default 1
 #   PVW_SETTLE    seconds to wait after the return     default 1
 #   PVW_RUNNING   command; exit status 0 when picom runs
@@ -23,7 +25,20 @@
 # run with eval, with stdout and stderr sent to /dev/null.
 
 PVW_ACTIVE=${PVW_ACTIVE:-/sys/class/tty/tty0/active}
+
+# The desktop's console is the terminal this script runs on, because it is
+# started from ~/.xinitrc. ps -o tty= names it in the same form
+# /sys/class/tty/tty0/active uses ("tty2"); under a pseudo-terminal it prints
+# for example "pts/4", and with no terminal it prints "?". A value given by
+# the caller always wins, so the detection is skipped entirely then.
+if [ -z "${PVW_VT:-}" ]; then
+    PVW_VT=$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')
+    if [ "$PVW_VT" = "?" ]; then
+        PVW_VT=
+    fi
+fi
 PVW_VT=${PVW_VT:-tty1}
+
 PVW_INTERVAL=${PVW_INTERVAL:-1}
 PVW_SETTLE=${PVW_SETTLE:-1}
 PVW_RUNNING=${PVW_RUNNING:-'pgrep -u "$(id -u)" -x picom'}
