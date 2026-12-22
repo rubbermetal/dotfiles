@@ -1,0 +1,58 @@
+Write .config/bash.d/functions/ai-vault.sh: shell functions `claude`, `grok` and
+`gemini` that make sure the password vault is unlocked before they start the
+real program of the same name. bash and zsh both source this file; zsh sources
+it under `emulate sh`, so use plain POSIX sh syntax inside the functions
+(`[ ]`, `case`, `$?`, `local` is fine). No arrays, no `[[ ]]` inside functions.
+Never name a variable `status` (read-only in zsh).
+
+FILE LAYOUT (copy the style of the other files in that folder)
+1. A header comment block of # lines: file name, one-sentence purpose, a
+   Usage section and Examples:
+     claude
+     grok
+     gemini -p "hi"     (any arguments pass straight through)
+   and one line saying `command claude` (or grok, gemini) skips the check.
+2. The same guard the other files use, so running the file directly refuses:
+     if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+         echo "This script is meant to be sourced, not executed directly."
+         exit 1
+     fi
+3. One helper `_vault_ready NAME` holding all the logic, then three one-line
+   functions. Sourcing the file must print nothing.
+
+THE RULES (tests/test_ai_vault.py checks each, for all three names)
+R1. Each function runs its real program as `command NAME "$@"` (NAME is
+    claude, grok or gemini). Never call the function's own name inside it
+    (that would recurse forever). Every argument passes through unchanged:
+    arguments with spaces and empty arguments stay separate and exact.
+R2. The function returns the real program's exit code (7 stays 7).
+R3. `_vault_ready` does the vault check only when BOTH are true:
+      - `command -v vault` finds a vault program, and
+      - standard input is a terminal: [ -t 0 ]
+    When either is false it returns 0 without running vault at all.
+R4. The check: run `vault status >/dev/null 2>&1`, save its exit code at
+    once in a local variable named `_vault_rc`.
+      - 3 means locked: run `vault unlock` (no redirects: it must ask for the
+        password on the terminal).
+      - any other code (0 unlocked, 1 not set up or error): return 0.
+R5. If `vault unlock` exits non-zero, print exactly this one line to standard
+    error (NAME is the first argument of _vault_ready) and return 1:
+      NAME: vault is still locked; "command NAME" starts NAME without it
+    for example:
+      grok: vault is still locked; "command grok" starts grok without it
+    The function then does NOT start the real program and returns 1.
+R6. If `vault unlock` succeeds, return 0 so the real program starts.
+R7. Nothing else is printed.
+
+REFERENCE SHAPE (fill in, keep it this small)
+_vault_ready() {
+    if command -v vault >/dev/null 2>&1 && [ -t 0 ]; then
+        vault status >/dev/null 2>&1
+        local _vault_rc=$?
+        ... R4 / R5 / R6 ...
+    fi
+    return 0
+}
+claude() { _vault_ready claude || return 1; command claude "$@"; }
+grok()   { ... same for grok ... }
+gemini() { ... same for gemini ... }
